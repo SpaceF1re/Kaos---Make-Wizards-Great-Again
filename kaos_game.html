@@ -1,0 +1,77 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kaos: The Battle of Mages</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.55.2/dist/phaser.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: black; text-align: center; }
+        canvas { display: block; margin: auto; }
+    </style>
+</head>
+<body>
+    <script>
+        const config = {
+            type: Phaser.AUTO,
+            width: 800,
+            height: 600,
+            scene: { preload, create, update },
+            physics: { default: "arcade" },
+        };
+
+        let game = new Phaser.Game(config);
+        let gridSize = 8;
+        let tileSize = 50;
+        let mages = [];
+        let currentMageIndex = 0;
+        let creatures = [];
+        
+        function preload() {
+            this.load.image('mage', 'https://i.imgur.com/OuZdU3d.png'); // Placeholder image
+            this.load.image('creature', 'https://i.imgur.com/yFDiKHu.png'); // Placeholder image
+            this.load.image('grid', 'https://i.imgur.com/Y5uX9N0.png'); // Placeholder grid image
+        }
+
+        function create() {
+            // Create grid background
+            for (let x = 0; x < gridSize; x++) {
+                for (let y = 0; y < gridSize; y++) {
+                    this.add.rectangle(x * tileSize + tileSize / 2, y * tileSize + tileSize / 2, tileSize, tileSize, 0x444444).setStrokeStyle(1, 0xffffff);
+                }
+            }
+
+            // Create mages
+            mages.push(this.physics.add.sprite(tileSize / 2, tileSize / 2, 'mage').setScale(0.5));
+            mages.push(this.physics.add.sprite(700, 500, 'mage').setScale(0.5));
+
+            this.input.on('pointerdown', (pointer) => {
+                let x = Math.floor(pointer.x / tileSize) * tileSize + tileSize / 2;
+                let y = Math.floor(pointer.y / tileSize) * tileSize + tileSize / 2;
+
+                let currentMage = mages[currentMageIndex];
+                
+                // Move mage to selected grid tile
+                if (Phaser.Math.Distance.Between(currentMage.x, currentMage.y, x, y) <= tileSize * 2) {
+                    currentMage.x = x;
+                    currentMage.y = y;
+
+                    // Summon a creature with a chance
+                    if (Math.random() > 0.5) {
+                        let creature = this.physics.add.sprite(x, y, 'creature').setScale(0.5);
+                        creatures.push(creature);
+                    }
+
+                    // Switch turn to next mage
+                    currentMageIndex = (currentMageIndex + 1) % mages.length;
+                }
+            });
+        }
+
+        function update() {
+            // Game loop logic (if needed)
+        }
+    </script>
+</body>
+</html>
