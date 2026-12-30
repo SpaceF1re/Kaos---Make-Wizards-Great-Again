@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>KAOS LOOPS in the browser</title>
-<meta name="claude:search" content="A playable pattern groovebox in the browser: channel rack step sequencer, piano roll, playlist and mixer with drum machines, sliced breakbeats, a 303 acid bass, a 202, a Juno style poly and an OB-X style poly. A dark hardware synth panel with a pixel screen, knobs and keys. Similar to FL Studio or Fruity Loops, for the M-VAVE FM-1 synth.">
+<meta name="claude:search" content="A playable pattern groovebox in the browser: channel rack step sequencer, piano roll, step graph, playlist and mixer with drum machines, eight sliced breakbeats, a sample editor with loop points and automatic slicing that loads your own audio files, a 303 acid bass, a 202, a Juno style poly and an OB-X style poly. A dark hardware synth panel with a pixel screen, knobs and keys. Similar to FL Studio or Fruity Loops, for the M-VAVE FM-1 synth.">
 <style>
 :root{color-scheme:dark;--case:#2b3036;--ink:#e6eaec;--dim:#9aa6ae;--or:#ff8c14}
 *{box-sizing:border-box}body{margin:0;background:#14171a;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
@@ -22,6 +22,8 @@ button.on{background:var(--or);color:#17191c;border-color:var(--or)}button.held{
 #go{font-size:15px;padding:12px 22px;background:var(--or);color:#17191c;border:0;margin:0 0 14px}
 #vol{width:100%;accent-color:var(--or)}label{font-size:12px;color:var(--dim)}
 table{border-collapse:collapse;width:100%;font-size:14px;margin-top:18px}td{padding:6px 10px 6px 0;border-top:1px solid #30363c;vertical-align:top}td:first-child{white-space:nowrap;font-weight:600}
+h2{font-size:17px;margin:26px 0 4px}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}.row button{padding:12px 16px;font-size:13px}.row button:disabled{opacity:.45}select{font:16px system-ui,sans-serif;padding:8px;background:#22272c;color:var(--ink);border:1px solid #566069;border-radius:6px}
+.file{position:relative;font:600 13px system-ui,sans-serif;color:#17191c;background:var(--or);border-radius:6px;padding:12px 16px;cursor:pointer}.file input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}#wv{aspect-ratio:auto;height:120px;touch-action:none;cursor:crosshair;image-rendering:auto}#st{font-size:13px;color:var(--dim)}
 @media(max-width:640px){#top{grid-template-columns:1fr}#keys{height:104px}.k i{width:46px;height:46px}.k i:after{left:18px}}
 </style></head><body><main>
 <h1>KAOS LOOPS</h1>
@@ -30,12 +32,19 @@ table{border-collapse:collapse;width:100%;font-size:14px;margin-top:18px}td{padd
 <div id="dev"><div id="top"><canvas id="c" width="240" height="240" aria-label="The FM-1's screen"></canvas>
 <div><div id="kn"></div><div style="margin-top:14px"><label for="vol">MASTER</label><input id="vol" type="range" min="0" max="4096" value="2900"></div></div></div>
 <div id="bt"></div><div id="keys"></div></div>
+<section id="ld"><h2>Load your own sound</h2>
+<p>Any audio file your browser can open. Drag across the picture to choose the part you want, up to <span id="room">5.5</span> seconds. The hits are found and sliced when it arrives. Press SAVE on the panel to keep it.</p>
+<div class="row"><label class="file">Choose a file<input id="file" type="file" accept="audio/*,.wav,.aif,.aiff,.mp3,.flac,.ogg,.m4a"></label>
+<label for="slot">Place</label><select id="slot"><option value="0">User 1</option><option value="1">User 2</option><option value="2">User 3</option><option value="3">User 4</option></select>
+<label for="beats">Beats in it</label><select id="beats"><option value="0">Work it out</option><option>1</option><option>2</option><option>4</option><option>8</option><option>16</option></select></div>
+<canvas id="wv" width="860" height="120" aria-label="The sound you chose"></canvas>
+<div class="row"><button id="hear" disabled>Hear it</button><button id="here" disabled>Load it here</button><button id="usb" disabled>Send to the FM-1</button><span id="st" role="status">No file yet.</span></div></section>
 <table><tbody>
 <tr><td>SEQ</td><td>Channel rack. White keys set the sixteen steps, black keys choose the channel. HOME makes the keys play notes.</td></tr>
-<tr><td>EDIT</td><td>Piano roll. The knobs move, pitch, chord, stretch, accent, slide and repeat the step.</td></tr>
-<tr><td>ENV</td><td>The sound's controls. On the 303 all 21 are on one screen: seven knobs at once, LFO held for the second row, SEL held for the third. MIDI CC 20 to 40 move all 21 together.</td></tr>
-<tr><td>GLO, FX, ARP</td><td>Mixer, effects, playlist. Hold a white key on the FX page for repeats, half speed, reverse and gates. ARP again switches between pattern and song.</td></tr>
-<tr><td>SEL + white key</td><td>Fill, shift, random, clear, copy, paste, clone, length, transpose.</td></tr>
+<tr><td>EDIT</td><td>Piano roll. Again: the graph, with every step's velocity, pan, shift, modulation, chance, repeats, length and note as bars. On the TB303 again: its own programmer, pitches first, then times.</td></tr>
+<tr><td>ENV</td><td>The sound's controls. On the 303 all 21 are on one screen: seven knobs at once, LFO held for the second row, SEL held for the third. MIDI CC 20 to 40 move all 21 together. On BREAK, ENV again opens the sample editor: start, end, loop points, reverse, fades, pitch.</td></tr>
+<tr><td>GLO, FX, ARP</td><td>Mixer, effects, playlist with four tracks. GLO again: arpeggiators and each channel's loop length. Hold a white key on the FX page for repeats, half speed, reverse and gates. ARP again switches between pattern and song.</td></tr>
+<tr><td>SEL + white key</td><td>Fill, shift, random, clear, copy, paste, clone, length, transpose. In the sample editor: find the hits, grids, cut, join, send the slices to the steps. SEL + REC undoes.</td></tr>
 <tr><td>Computer keys</td><td>Space plays. Z to M and Q to I are the white keys, 1 to 7 the pages, arrows the first two knobs.</td></tr>
 </tbody></table></main>
 <script>
@@ -78,5 +87,46 @@ const g=$("c").getContext("2d");
 (function f(t){const p=x.frame(Math.round(t||0)>>>0);g.putImageData(new ImageData(new Uint8ClampedArray(mem().slice(p,p+230400)),240,240),0,0);
  const lb=x.ledb(),lk=x.ledk();bt.forEach((b,i)=>b.classList.toggle("on",!!(lb>>>i&1)));ks.forEach((k,i)=>k.classList.toggle("on",!!(lk>>>i&1)));requestAnimationFrame(f)})();
 window._x=x;
+/* ---- the loader: a file to 22,050 Hz mono, to IMA ADPCM in blocks of 256 with the decoder's state, to app_sysex (app.c) */
+{let pcm=null,A=0,B=0;const SR=22050,st=t=>{$("st").textContent=t},ctl=["hear","here","usb"];
+const STEP=[];for(const v of "7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767".split(","))STEP.push(+v);
+const say=b=>{const m=x.sxin();new Uint8Array(mem(),m,b.length).set(b);x.sysex(b.length);return new Uint8Array(mem(),x.sxout(),48).slice()};
+const ask=()=>{const a=say([0x7D,0x4B,0x4C,4]),s=+$("slot").value;return (a[6]<<7|a[7])+(a[8+9*s]<<7|a[9+9*s])};
+const most=()=>ask()*256;
+const draw=()=>{const c=$("wv"),g2=c.getContext("2d"),W=c.width,H=c.height;g2.fillStyle="#0c0e10";g2.fillRect(0,0,W,H);if(!pcm)return;
+ g2.fillStyle="#1d3b2f";g2.fillRect(A/pcm.length*W,0,(B-A)/pcm.length*W,H);const n=pcm.length/W;
+ for(let i=0;i<W;i++){let lo=1,hi=-1;for(let j=i*n|0,q=Math.max(1,n/200|0);j<(i+1)*n;j+=q){const v=pcm[j];if(v<lo)lo=v;if(v>hi)hi=v}
+  const on=i*n>=A&&i*n<B;g2.fillStyle=on?"#50d296":"#59636b";g2.fillRect(i,H/2-hi*H/2,1,Math.max(1,(hi-lo)*H/2))}
+ g2.fillStyle="#fff";g2.fillRect(A/pcm.length*W,0,2,H);g2.fillRect(B/pcm.length*W-2,0,2,H);$("room").textContent=(most()/SR).toFixed(1);st("Chosen: "+((B-A)/SR).toFixed(2)+" s of "+(pcm.length/SR).toFixed(2)+" s.")};
+const pick=(a,b)=>{a=Math.max(0,Math.min(a,pcm.length-256));b=Math.min(pcm.length,Math.max(b,a+256));A=Math.round(a);B=Math.round(Math.min(b,a+most()));draw()};
+$("slot").onchange=()=>pcm&&pick(A,B);
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;st("Reading it...");
+ try{const raw=await f.arrayBuffer(),a=await new OfflineAudioContext(1,1,44100).decodeAudioData(raw),o=new OfflineAudioContext(1,Math.max(256,Math.ceil(a.duration*SR)),SR),s=o.createBufferSource();s.buffer=a;s.connect(o.destination);s.start();
+  pcm=(await o.startRendering()).getChannelData(0);let k=0;for(const v of pcm)k=Math.max(k,Math.abs(v));if(k<1e-4)throw 0;for(let i=0;i<pcm.length;i++)pcm[i]*=.95/k;
+  let i=0;while(Math.abs(pcm[i])<.03)i++;let j=pcm.length;while(Math.abs(pcm[j-1])<.004)j--;pcm.name=f.name.replace(/\.[^.]*$/,"").toUpperCase().replace(/[^A-Z0-9 -]/g," ").trim().slice(0,7)||"USER";
+  ctl.forEach(c=>$(c).disabled=false);pick(Math.max(0,i-60),j)}
+ catch(_){pcm=null;ctl.forEach(c=>$(c).disabled=true);draw();st("This browser cannot read that file, or it is silent.")}};
+{let a0=null;const at=e=>{const r=$("wv").getBoundingClientRect();return (e.clientX-r.left)/r.width*pcm.length};
+$("wv").onpointerdown=e=>{if(!pcm)return;$("wv").setPointerCapture(e.pointerId);a0=at(e)};$("wv").onpointermove=e=>{if(a0===null)return;const b=at(e);if(Math.abs(b-a0)>pcm.length/200)pick(Math.min(a0,b),Math.max(a0,b))};$("wv").onpointerup=$("wv").onpointercancel=()=>{a0=null}}
+$("hear").onclick=()=>{start();const b=ctx.createBuffer(1,B-A,SR);b.getChannelData(0).set(pcm.subarray(A,B));const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);s.start()};
+/* the frames, without F0 and F7 */
+const frames=()=>{const s=+$("slot").value,n=B-A&~1,nb=Math.ceil(n/256),d=new Uint8Array(nb*131);let pred=0,ix=0,sum=0;
+ for(let b=0;b<nb;b++){const o=b*131;d[o]=pred&255;d[o+1]=pred>>8&255;d[o+2]=ix;
+  for(let i=0;i<256;i++){const w=b*256+i<n?Math.max(-32767,Math.min(32767,Math.round(pcm[A+b*256+i]*32000))):0,z=STEP[ix];let e=w-pred,c=0,v=z>>3;if(e<0){c=8;e=-e}
+   if(e>=z){c|=4;e-=z;v+=z}if(e>=z>>1){c|=2;e-=z>>1;v+=z>>1}if(e>=z>>2){c|=1;v+=z>>2}
+   pred=Math.max(-32768,Math.min(32767,pred+(c&8?-v:v)));ix=Math.max(0,Math.min(88,ix+[-1,-1,-1,-1,2,4,6,8][c&7]));d[o+3+(i>>1)]|=i&1?c<<4:c}}
+ for(const v of d)sum+=v;const H=[0x7D,0x4B,0x4C],nm=[...pcm.name.padEnd(7," ")].map(c=>c.charCodeAt(0)&127),out=[[...H,1,s,nb>>7,nb&127,n>>14&127,n>>7&127,n&127,+$("beats").value,...nm]];
+ for(let b=0;b<nb;b+=4){const f=[...H,2,s,b>>7,b&127],q=d.subarray(b*131,Math.min(nb,b+4)*131);for(let i=0;i<q.length;i+=7){let t=0;const g=[];for(let j=0;j<7&&i+j<q.length;j++){t|=(q[i+j]>>7)<<j;g.push(q[i+j]&127)}f.push(t,...g)}out.push(f)}
+ out.push([...H,3,s,sum>>14&127,sum>>7&127,sum&127]);return out};
+const why=c=>c==2?"There is no room for it: choose a shorter part, or delete another.":"It did not arrive whole. Try again.";
+$("here").onclick=()=>{for(const f of frames()){const a=say(f);if(a[5]){st(why(a[5]));return}}st("Loaded. It is on the BREAK channel; the white keys play its slices.");draw();st("Loaded. It is on the BREAK channel; the white keys play its slices.")};
+$("usb").onclick=async()=>{if(!navigator.requestMIDIAccess){st("This browser has no MIDI. Download the page and open it in Chrome or Edge.");return}
+ try{const m=await navigator.requestMIDIAccess({sysex:true}),o=[...m.outputs.values()].filter(p=>/kaos|fm-?1/i.test(p.name)),i=[...m.inputs.values()].filter(p=>/kaos|fm-?1/i.test(p.name));
+  if(!o.length||!i.length){st("No FM-1 running KAOS LOOPS was found on USB.");return}
+  let got=null;const h=e=>{const d=e.data;if(d[0]==0xF0&&d[1]==0x7D&&d[2]==0x4B&&d[3]==0x4C&&got)got(d)};i[0].addEventListener("midimessage",h);
+  const F=frames();for(let k=0;k<F.length;k++){const a=await new Promise((ok,no)=>{const t=setTimeout(()=>no(1),3000);got=d=>{if(d[4]!=(0x40|F[k][3]))return;clearTimeout(t);got=null;ok(d)};o[0].send([0xF0,...F[k],0xF7])});if(a[5]){st(why(a[5]));return}st("Sending: "+Math.round(100*(k+1)/F.length)+" %")}
+  i[0].removeEventListener("midimessage",h);st("Sent. Press SAVE on the FM-1 to keep it.")}
+ catch(e){st(e==1?"The FM-1 did not answer.":"The browser did not allow MIDI here. Download the page and open it in Chrome or Edge.")}};
+draw();window._frames=frames}
 })();
 </script></body></html>

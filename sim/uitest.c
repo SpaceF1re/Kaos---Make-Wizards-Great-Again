@@ -27,6 +27,42 @@ static void shot(const char *n)
     for (i = 0; i < 240 * 240; i++) { int c = fb[i]; fputc((c >> 11) * 255 / 31, f); fputc((c >> 5 & 63) * 255 / 63, f); fputc((c & 31) * 255 / 31, f); }
     fclose(f);
 }
+static void ui2(void)                    /* the sample's page, the graph, the 303's programmer, the settings, undo, a sample sent */
+{
+    static const uint8_t W[16] = PLAT_WHITE_KEYS, B[11] = PLAT_BLACK_KEYS; int i, k, n; slice_t *z; uint8_t f[660];
+    eng.s.songmode = 0; eng.s.pat = 2; u.page = P_RACK; u.keys_play = 0; hold(B_SEL, 1); tap(B[C_BREAK]); hold(B_SEL, 0);
+    press(B_ENV); press(B_ENV); CHECK(u.page == P_WAVE); z = eng.s.sl[0]; turn(EN_SELECT, 4); CHECK(u.sl == 4);
+    i = z[4].st; turn(EN_ALGO, 3); CHECK(z[4].st > i && z[3].en == z[4].st && z[4].lp == z[4].st); i = z[4].en; turn(EN_PRESET, -2); CHECK(z[4].en < i && z[5].st == z[4].en);
+    turn(EN_K1, 2); CHECK((z[4].flag & 3) == SM_LOOP && z[4].lp > z[4].st); turn(EN_K2, 1); CHECK((z[4].flag & 3) == SM_PING); turn(EN_K3, 5); CHECK(z[4].pit == 5); turn(EN_K4, 4); CHECK(z[4].vol > 64);
+    hold(B_LFO, 1); turn(EN_ALGO, 1); CHECK(z[4].flag & 4); turn(EN_PRESET, 3); turn(EN_K1, 4); CHECK(z[4].fade == 0x43); turn(EN_K2, 2); CHECK(u.zoom == 2); shot("wave-lfo"); hold(B_LFO, 0); shot("wave-slice");
+    hold(B_LFO, 1); turn(EN_K2, -4); hold(B_LFO, 0);
+    turn(EN_SELECT, 99); CHECK(u.sl == 16); turn(EN_PRESET, -5); CHECK(z[16].en < BREAKS[0].n / 4); shot("wave-loop"); key(B[0], 100); go(60); CHECK(eng.bkpos >= 0); key(B[0], 0);
+    hold(B_SEL, 1); shot("wave-tools"); tap(W[14]); CHECK(z[4].pit == 0 && z[16].en == BREAKS[0].n / 4 && eng.s.ns[0] == 16); tap(W[3]); CHECK(eng.s.ns[0] == 4); tap(W[1]); CHECK(eng.s.ns[0] >= 10); press(B_REC); CHECK(eng.s.ns[0] == 4); press(B_REC); CHECK(eng.s.ns[0] >= 10);
+    tap(W[14]); tap(W[4]); u.sl = 2; tap(W[6]); CHECK(eng.s.ns[0] == 9 && z[2].en == z[3].st); tap(W[7]); CHECK(eng.s.ns[0] == 8); tap(W[14]); eng.s.pat = 10; tap(W[8]); for (i = n = 0; i < 32; i++) n += eng.p[10].s[C_BREAK][i].note != 0; CHECK(n == 16); tap(W[9]); CHECK(eng.p[10].s[C_BREAK][0].note == 51); hold(B_SEL, 0);
+    tap(W[5]); CHECK(u.sl == 5);
+    /* the graph */
+    hold(B_SEL, 1); hold(B_SEL, 0); eng.s.pat = 0; press(B_EDIT); hold(B_SEL, 1); tap(B[C_303]); hold(B_SEL, 0); press(B_EDIT); CHECK(u.page == P_GRAPH); u.lane = L_VEL; u.cursor = 0; i = stp(0)->vel; turn(EN_PRESET, 5); CHECK(stp(0)->vel > i); shot("graph");
+    n = stp(2)->vel; k = stp(3)->vel; key(W[2], 90); key(W[3], 90); turn(EN_PRESET, -4); CHECK(stp(2)->vel < n && stp(3)->vel < k); key(W[2], 0); key(W[3], 0);
+    go(1200); turn(EN_ALGO, 1); CHECK(u.lane == L_PAN); turn(EN_K2, 3); CHECK(stp(0)->ps >> 4 == 3); hold(B_SEL, 1); press(B_REC); hold(B_SEL, 0); CHECK(stp(0)->ps >> 4 == 0); turn(EN_ALGO, 2); u.cursor = 0; turn(EN_K1, 9); CHECK(stp(31)->mx > stp(8)->mx && stp(8)->mx > 0); shot("graph-mod"); turn(EN_K2, 0); for (i = 0; i < 12; i++) turn(EN_K3, -1); CHECK(stp(31)->mx == 0);
+    /* a knob recorded: the steps move it, the knob itself stays */
+    press(B_ENV); press(B_PLAY); go(300); press(B_REC); i = eng.s.par[C_303][3]; for (k = 0; k < 12; k++) { turn(EN_K1, 1); go(60); } CHECK(eng.s.par[C_303][3] == i && eng.s.cs[C_303][A_MODTO] == 3); for (k = n = 0; k < 32; k++) n += eng.p[0].s[C_303][k].mx > 0; CHECK(n >= 6); press(B_REC); press(B_PLAY); go(50);
+    /* the 303's own way: pitches, then times */
+    eng.s.pat = 11; press(B_EDIT); press(B_EDIT); press(B_EDIT); CHECK(u.page == P_303); eng.s.plen[11] = 16;
+    tap(7); tap(10); tap(4); tap(19); tap(6); tap(12); tap(0); CHECK(eng.p[11].s[C_303][0].note == 0);
+    tap(24); CHECK(u.time); { static const uint8_t T[8] = {0, 2, 4, 0, 0, 2, 2, 0}; for (i = 0; i < 8; i++) tap(T[i]); }
+    { const step_t *q = eng.p[11].s[C_303]; CHECK(q[0].note == 36 && (q[0].len & 63) == 2); CHECK(q[2].note == 0); CHECK(q[3].note == 39 && q[3].vel == 122); CHECK(q[4].note == 48 && q[4].len == (128 | 3)); CHECK(q[7].note == 29 && (q[7].len & 63) == 1); }
+    shot("prog"); tap(26); CHECK(u.tp == 7); tap(24); shot("prog-pitch");
+    /* the settings */
+    press(B_GLO); press(B_GLO); CHECK(u.page == P_CHAN); turn(EN_SELECT, 1); CHECK(eng.s.cs[C_303][A_ARP] == 1); turn(EN_K2, 5); CHECK(eng.s.cs[C_303][A_LOOP] == 5); turn(EN_K4, 1); CHECK(eng.s.cs[C_303][A_MODTO] == 4); shot("chan"); turn(EN_SELECT, -1); turn(EN_K2, -5);
+    /* a sample over USB: 40 blocks, noise bursts on a quiet ground */
+    n = 40; { uint8_t h[18] = {0x7D, 0x4B, 0x4C, 1, 2, 0, 40, 0, 80, 0, 4, 'M', 'Y', ' ', 'D', 'R', 'U', 'M'}; CHECK(app_sysex(h, 18) == 1 && sxo[5] == 0); }
+    { uint32_t sum = 0; uint8_t blk[131]; for (i = 0; i < n; i++) { for (k = 0; k < 131; k++) { blk[k] = k == 2 ? (i % 8 == 3 ? 60 : 0) : k < 3 || i % 8 != 3 ? 0 : (uint8_t)(rand() & 0xFF); sum += blk[k]; } f[0] = 0x7D; f[1] = 0x4B; f[2] = 0x4C; f[3] = 2; f[4] = 2; f[5] = 0; f[6] = (uint8_t)i; { int m = 7, j; for (k = 0; k < 131; k += 7) { f[m] = 0; for (j = 0; j < 7 && k + j < 131; j++) { f[m] |= (blk[k + j] >> 7) << j; f[m + 1 + j] = blk[k + j] & 127; } m += j + 1; } CHECK(app_sysex(f, m) == 1 && sxo[5] == 0); } }
+      f[3] = 3; f[5] = sum >> 14 & 127; f[6] = sum >> 7 & 127; f[7] = sum & 127; CHECK(app_sysex(f, 8) == 1 && sxo[5] == 0); }
+    CHECK(u.page == P_WAVE && eng.s.par[C_BREAK][0] == NBREAKS + 2 && eng.s.ns[NBREAKS + 2] >= 4 && eng.s.beats[NBREAKS + 2] == 4); shot("wave-user"); peak = 0; tap(W[2]); go(100); CHECK(peak > 1e5);
+    press(B_SAVE); usr.u[2].n = 0; usr.blk[7][9] ^= 1; k = usr.blk[7][9] ^ 1; app_init(); CHECK(usr.u[2].n == 40 * 256 && usr.blk[7][9] == k); CHECK(eng_bk_n(NBREAKS + 2) == 40 * 256);
+    CHECK(app_sysex((const uint8_t *)"\x7DSR", 3) == 0);
+    u.page = P_RACK; eng.s.par[C_BREAK][0] = 0;
+}
 int main(int c, char **v)
 {
     static const uint8_t W[16] = PLAT_WHITE_KEYS, B[11] = PLAT_BLACK_KEYS; int i;
@@ -46,15 +82,17 @@ int main(int c, char **v)
     go(20); for (i = 0; i < 21; i++) CHECK(eng.s.par[C_303][i] == 30 + i);
     eng_preset(C_303, 2);
     press(B_SEQ); hold(B_SEL, 1); shot("tools"); tap(B[C_BREAK]); hold(B_SEL, 0); CHECK(u.ch == C_BREAK);
-    turn(EN_ALGO, 2); go(5000); CHECK(eng.cur == 2); press(B_ENV); shot("break"); press(B_EDIT); shot("roll-break");
+    turn(EN_ALGO, 2); go(5000); CHECK(eng.cur == 2); press(B_ENV); shot("break"); press(B_ENV); CHECK(u.page == P_WAVE); shot("wave"); press(B_EDIT); shot("roll-break");
     turn(EN_SELECT, 3); CHECK(u.cursor == 4); hold(B_SEL, 1); tap(B[C_JUNO]); hold(B_SEL, 0); eng.s.pat = 1; go(4000);
     turn(EN_SELECT, -9); go(20); CHECK(stp(0)->note == 57); shot("roll-juno"); turn(EN_ALGO, 2); CHECK(eng.p[1].s[C_JUNO][0].note == 59); turn(EN_ALGO, -2);
     turn(EN_PRESET, -1); CHECK((eng.p[1].s[C_JUNO][0].mod & 15) == 10); turn(EN_PRESET, 1);
     turn(EN_K1, -9); CHECK(eng.p[1].s[C_JUNO][0].note == 0); turn(EN_ALGO, 1); CHECK(eng.p[1].s[C_JUNO][0].note);
     press(B_GLO); shot("mixer"); tap(W[0]); CHECK(eng.s.mute[0]); tap(W[0]); CHECK(!eng.s.mute[0]); tap(B[5]); CHECK(eng.s.mute[0] && !eng.s.mute[5]); tap(B[5]); CHECK(!eng.s.mute[0]);
     press(B_FX); key(W[3], 100); CHECK(eng.beat_hold == 3); go(600); shot("fx"); key(W[3], 0); CHECK(eng.beat_hold == 0);
-    press(B_ARP); press(B_ARP); CHECK(eng.s.songmode); go(200); shot("song"); tap(W[7]); CHECK(eng.s.song[0] == 7 && u.scur == 1); eng.s.song[0] = 0;
+    press(B_ARP); press(B_ARP); CHECK(eng.s.songmode); go(200); shot("song"); tap(W[7]); CHECK(eng.s.song[0][0] == 7 && eng.s.song[0][1] == SONG_HOLD && u.scur == 2); turn(EN_SELECT, -9); tap(W[0]);
+    turn(EN_ALGO, 1); CHECK(u.trk == 1); turn(EN_ALGO, -1); turn(EN_SELECT, -9); turn(EN_SELECT, 4); tap(B[4]); turn(EN_SELECT, 3); tap(B[5]); CHECK(eng.s.la == 4 && eng.s.lb == 8); shot("song-loop"); tap(B[6]); CHECK(!eng.s.lb); tap(B[1]); CHECK(eng.s.tmute[1]); tap(B[1]);
     press(B_PLAY); go(6000); peak = 0; go(500); CHECK(!eng.playing); CHECK(peak < 100000);
+    ui2();
     /* step recording, stopped */
     press(B_ARP); turn(EN_SELECT, 0); press(B_SEQ); hold(B_SEL, 1); tap(B[C_202]); hold(B_SEL, 0); eng.s.songmode = 0; eng.s.pat = 9; u.cursor = 0;
     press(B_REC); CHECK(u.keys_play); tap(0); tap(4); tap(7); CHECK(eng.p[9].s[C_202][0].note == 29 && eng.p[9].s[C_202][1].note == 33 && eng.p[9].s[C_202][2].note == 36); press(B_REC);

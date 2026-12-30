@@ -2,7 +2,9 @@
  * KAOS LOOPS: the sequencer, the drums, the break slicer, the four synths, the mixer and its effects. See engine.h. */
 #include "engine.h"
 
-eng_t eng;
+eng_t eng ENG_POOL;
+usr_t usr ENG_POOL;
+volatile uint8_t usr_busy;
 
 /* ---------------------------------------------------------------- maths --- */
 typedef union { float f; uint32_t u; int32_t i; } fb_t;
@@ -67,7 +69,8 @@ static inline float pulse(float p, float dt, float w)
         q -= 1.0f;
     return (p < w ? 1.0f : -1.0f) + blep(p, dt) - blep(q, dt);
 }
-#define PAR(c, i) ((float)eng.s.par[c][i] * 0.007874016f)
+static uint8_t ep[NCH][NP];             /* the controls as they sound: the knobs, and the steps' MODTO on top */
+#define PAR(c, i) ((float)ep[c][i] * 0.007874016f)
 #define FXP(i) ((float)eng.s.fx[i] * 0.007874016f)
 
 /* ---------------------------------------------------------------- names --- */
@@ -116,6 +119,7 @@ static const preset_t PR_BREAK[] = {
     {"AMEN", {0, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}}, {"FUNKY", {1, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}},
     {"THINK", {2, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}}, {"APACHE", {3, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}},
     {"IMPEACH", {4, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}}, {"HOTPANT", {5, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}},
+    {"SYNSUB", {6, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}}, {"HIHACHE", {7, 64, 127, 127, 0, 0, 20, 127, 0, 0, 0, 30, 0, 0}},
     {"AMEN HI", {0, 90, 100, 127, 0, 0, 40, 0, 0, 0, 40, 60, 0, 0}}, {"SP1200", {1, 60, 127, 90, 20, 60, 50, 127, 0, 0, 0, 40, 0, 0}},
     {"RAVE", {2, 80, 90, 110, 30, 30, 80, 127, 0, 0, 20, 90, 20, 0}}};
 static const preset_t PR_303[] = {
@@ -189,14 +193,18 @@ static struct {
 static struct { float e, p, pe, nz, a, b, c, d, lp, hp, vel, q[6]; int32_t t; } dr[4];
 static uint8_t hat_open;
 static struct {
-    const uint8_t *data;
-    float frac, gain, env, vel, s1, s2, h1, h2, sh, shc, rate, shift;
-    int32_t pred, idx, cur, prev, pos, end, off, slice, rollc;
-    uint8_t on, b, punch;
-    float pt;
+    float frac, gain, env, vel, s1, s2, h1, h2, sh, shc, rate, shift, pt, dc, last, pit, vt, bpm;
+    int32_t pos, a, b, l, off, rollc, el;    /* the playhead; the slice's start, end, loop; samples since it began */
+    int32_t dir;
+    uint8_t on, br, sl, mode, rev, walk, fi, fo;
 } bk;
+static int16_t bkc[2][BKB];              /* two blocks decoded: the playhead's and its neighbour */
+static int32_t bkn[2] = {-1, -1};
 
-static struct { int32_t rc, ri; uint8_t left; step_t s; int32_t off; } sq[NCH];   /* the repeats still to come */
+static struct { int32_t rc, ri; uint8_t left; step_t s; } sq[NCH];   /* the repeats still to come */
+static struct { int32_t t, len; uint8_t on; step_t s; } late[NCH];  /* a step with a shift, waiting */
+static struct { uint8_t n[16], key[4], nk, cnt, i, live, on, vel; int32_t rc, left; } arp[NCH];
+static float span[NCH];                  /* the last step's own pan */
 
 /* notes from the keys and MIDI: one writer, one reader */
 static volatile struct { uint8_t c, n, v; } nq[32];
@@ -238,68 +246,137 @@ static void poly_on(int k, int note, float vel, int32_t off)
             b = i;
         }
     }
-    if (vp[k][b].amp < 0.0005f && !eng.s.par[C_OBX][18])
+    if (vp[k][b].amp < 0.0005f && !ep[C_OBX][18])
         vp[k][b].note = (float)note;
     v_on(&vp[k][b], note, vel, off, 0);
 }
 
-static void bk_slice(int s)              /* the decoder to the start of a slice */
-{
-    const break_t *q = &BREAKS[bk.b];
-    bk.slice = s & 15;
-    bk.pred = q->pred[bk.slice];
-    bk.idx = q->idx[bk.slice];
-    bk.pos = bk.slice * (int32_t)q->slen;
-    bk.end = bk.pos + (int32_t)q->slen;
-}
 static const int16_t ST[89] = {7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88,
     97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060,
     1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845,
     8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
 static const int8_t IX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
-static inline void bk_next(void)         /* one more sample out of the ADPCM */
+int32_t eng_bk_n(int b) { return b < NBREAKS ? BREAKS[b].n : usr.u[b - NBREAKS].n; }
+static const char *const UNAME[NUSR] = {"USER 1", "USER 2", "USER 3", "USER 4"};
+const char *eng_bk_name(int b) { return b < NBREAKS ? BREAKS[b].name : usr.u[b - NBREAKS].n ? usr.u[b - NBREAKS].name : UNAME[b - NBREAKS]; }
+int eng_bk_beats(int b)
 {
-    int32_t c, st, d;
-    if (bk.pos >= bk.end)
-        bk_slice(bk.slice + 1);
-    c = bk.data[bk.pos >> 1];
-    c = bk.pos & 1 ? c >> 4 : c & 15;
-    st = ST[bk.idx];
-    d = st >> 3;
-    if (c & 4)
-        d += st;
-    if (c & 2)
-        d += st >> 1;
-    if (c & 1)
-        d += st >> 2;
-    bk.pred += c & 8 ? -d : d;
-    if (bk.pred > 32767)
-        bk.pred = 32767;
-    if (bk.pred < -32768)
-        bk.pred = -32768;
-    bk.idx += IX[c & 7];
-    if (bk.idx < 0)
-        bk.idx = 0;
-    if (bk.idx > 88)
-        bk.idx = 88;
-    bk.prev = bk.cur;
-    bk.cur = bk.pred;
-    bk.pos++;
+    const slice_t *w = &eng.s.sl[b][16];
+    float len = (float)(w->en - w->st) * 4.0f / 22050.0f, n;
+    if (eng.s.beats[b])
+        return eng.s.beats[b];
+    if (b < NBREAKS) {
+        n = len * BREAKS[b].bpm * 0.016666667f + 0.5f;
+        return n < 1.0f ? 1 : (int)n;
+    }
+    for (n = 1.0f; n < 64.0f && n * 60.0f < 78.0f * len; n *= 2.0f)   /* a player's own: 1, 2, 4.. beats at 78 BPM or more */
+        ;
+    return (int)n;
+}
+void eng_block(int b, int k, int16_t *o)
+{
+    int32_t i, n = eng_bk_n(b) - k * BKB, pred, idx, c, st, d;
+    const uint8_t *p;
+    if (k < 0 || n <= 0) {
+        for (i = 0; i < BKB; i++)
+            o[i] = 0;
+        return;
+    }
+    if (b < NBREAKS) {
+        p = BREAKS[b].data + k * (BKB / 2);
+        pred = BREAKS[b].pred[k];
+        idx = BREAKS[b].idx[k];
+    } else {
+        p = usr.blk[(usr.u[b - NBREAKS].at + k) % NUB];
+        pred = (int16_t)(p[0] | p[1] << 8);
+        idx = p[2] > 88 ? 88 : p[2];
+        p += 3;
+    }
+    n = n > BKB ? BKB : n;
+    for (i = 0; i < n; i++) {
+        c = i & 1 ? p[i >> 1] >> 4 : p[i >> 1] & 15;
+        st = ST[idx];
+        d = st >> 3;
+        if (c & 4)
+            d += st;
+        if (c & 2)
+            d += st >> 1;
+        if (c & 1)
+            d += st >> 2;
+        pred += c & 8 ? -d : d;
+        pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
+        idx += IX[c & 7];
+        idx = idx < 0 ? 0 : idx > 88 ? 88 : idx;
+        o[i] = (int16_t)pred;
+    }
+    for (; i < BKB; i++)
+        o[i] = 0;
+}
+static inline float bk_at(int32_t i)     /* the break's sample i */
+{
+    int32_t k = i >> 8, t = k & 1, tag = k | bk.br << 16;
+    if (bkn[t] != tag) {
+        eng_block(bk.br, k, bkc[t]);
+        bkn[t] = tag;
+    }
+    return (float)bkc[t][i & (BKB - 1)];
+}
+static void bk_go(int sl)                /* the playhead to the start of a slice */
+{
+    const slice_t *q = &eng.s.sl[bk.br][sl];
+    int32_t n = eng_bk_n(bk.br), skip;
+    if (sl < 16)                         /* fewer slices than keys: they come again */
+        q = &eng.s.sl[bk.br][sl % (eng.s.ns[bk.br] ? eng.s.ns[bk.br] : 16)];
+    bk.sl = (uint8_t)sl;
+    bk.a = q->st * 4;
+    bk.b = q->en * 4;
+    if (bk.b > n)
+        bk.b = n;
+    if (bk.a > bk.b - 64)
+        bk.a = bk.b - 64;
+    if (bk.a < 0)
+        bk.a = 0;
+    bk.l = q->lp * 4;
+    if (bk.l < bk.a || bk.l > bk.b - 64)
+        bk.l = bk.a;
+    bk.mode = q->flag & 3;
+    bk.rev = q->flag >> 2 & 1;
+    bk.fi = q->fade & 15;
+    bk.fo = q->fade >> 4;
+    bk.pit = (float)q->pit;
+    bk.gain = (float)q->vol * 0.015625f;
+    skip = (int32_t)(PAR(C_BREAK, 8) * 0.9f * (float)(bk.b - bk.a));
+    bk.dir = bk.rev ? -1 : 1;
+    bk.pos = bk.rev ? bk.b - 1 - skip : bk.a + skip;
+    bk.el = 0;
+    bk.frac = 0.0f;
+    bk.dc = bk.last;                     /* the step from the old sound to the new one, let down gently: no click */
+    bk.last = 0.0f;
 }
 static void bk_on(int note, float vel, int32_t off)
 {
-    int skip;
-    bk.b = eng.s.par[C_BREAK][0] % NBREAKS;
-    bk.data = BREAKS[bk.b].data;
-    bk_slice(note < 36 ? 0 : note - 36);
-    skip = (int)(PAR(C_BREAK, 8) * 0.9f * (float)BREAKS[bk.b].slen);
-    while (skip-- > 0)
-        bk_next();
+    int sl = note < 36 ? 0 : note > 52 ? (note - 36) & 15 : note - 36;
+    bk.br = ep[C_BREAK][0] % NBK;
+    if (usr_busy || eng_bk_n(bk.br) < 256) {
+        bk.on = 0;
+        return;
+    }
+    if (!bk.on)
+        bk.last = 0.0f;
+    bk_go(sl);
+    {   /* the tempo between the whole loop's points: they hold a whole number of beats */
+        const slice_t *w = &eng.s.sl[bk.br][16];
+        bk.bpm = (float)eng_bk_beats(bk.br) * 60.0f * 22050.0f / ((float)(w->en - w->st) * 4.0f);
+    }
+    /* the whole loop, not repitched to the tempo: its slices keep time instead, each at its own pitch */
+    bk.walk = sl == 16 && ep[C_BREAK][7] < 64 && !bk.rev;
+    bk.vt = (float)bk.a;
     bk.vel = vel;
     bk.off = off;
     bk.on = 1;
     bk.env = 1.0f;
     bk.pt = 1.0f;
+    bk.shift = 0.0f;
     bk.rollc = 0;
 }
 
@@ -314,7 +391,7 @@ static void note_on(int c, int note, int veli, int32_t off, int slide)
         dr[c].t = 0;
         dr[c].vel = vel * vel * 0.8f + vel * 0.2f;
         dr[c].e = dr[c].pe = dr[c].nz = 1.0f;
-        dr[c].d = (float)(note - 60);
+        dr[c].d = (float)(note - 60 + eng.s.cs[c][A_TRANS] - 64);
         if (c == C_KICK || c == C_SNARE)
             dr[c].p = 0.0f;
         if (c == C_HAT)
@@ -330,14 +407,14 @@ static void note_on(int c, int note, int veli, int32_t off, int slide)
             t3.env = 1.0f;
             t3.vca = 1.0f;
             t3.att = 1;
-            t3.acc = veli >= 110;
         }
+        t3.acc = veli >= 110;            /* (a slid note's accent counts too: only its envelope does not start again) */
         t3.gate = 1;
         t3.slide = (uint8_t)slide;
         t3.off = off;
     } else if (c == C_202) {
         int leg = v202.gate && v202.hp > 0.5f;
-        if (!leg && !eng.s.par[C_202][18])
+        if (!leg && !ep[C_202][18])
             v202.note = (float)note;
         v_on(&v202, note, vel, off, leg);
         v202.hp = (float)slide;          /* (the 202 has no high-pass: its field keeps the slide) */
@@ -348,7 +425,7 @@ static void note_on(int c, int note, int veli, int32_t off, int slide)
 static void note_off(int c, int note)
 {
     int i;
-    if (c == C_BREAK && bk.off < 0 && eng.s.par[C_BREAK][2] < 127)
+    if (c == C_BREAK && bk.off < 0 && ep[C_BREAK][2] < 127)
         bk.on = bk.on ? 2 : 0;
     if (c == C_303 && t3.key == note && t3.off < 0)
         t3.gate = 0;
@@ -360,28 +437,168 @@ static void note_off(int c, int note)
                 vp[c - C_JUNO][i].gate = 0;
 }
 
-static void fire(int c, const step_t *s, int32_t len)   /* a step's note, or its chord */
+static int tr_(int c, int note)          /* the channel's TRANS */
+{
+    note += eng.s.cs[c][A_TRANS] - 64;
+    return note < 1 ? 1 : note > 126 ? 126 : note;
+}
+static int32_t arp_len(int c)            /* frames a note of the arpeggio */
+{
+    static const float RL[6] = {4.0f, 2.0f, 1.3333333f, 1.0f, 0.6666667f, 0.5f};     /* 1/4 1/8 1/8T 1/16 1/16T 1/32 */
+    return (int32_t)(spstep * RL[eng.s.cs[c][A_RATE] % 6u]);
+}
+static void arp_fill(int c)              /* its keys, sorted, up through its octaves */
+{
+    int i, j, o, k = 0;
+    for (i = 1; i < arp[c].nk; i++)
+        for (j = i; j > 0 && arp[c].key[j - 1] > arp[c].key[j]; j--) {
+            uint8_t t = arp[c].key[j];
+            arp[c].key[j] = arp[c].key[j - 1];
+            arp[c].key[j - 1] = t;
+        }
+    for (o = 0; o <= (eng.s.cs[c][A_RANGE] & 3); o++)
+        for (i = 0; i < arp[c].nk; i++)
+            if (arp[c].key[i] + 12 * o < 127)
+                arp[c].n[k++] = (uint8_t)(arp[c].key[i] + 12 * o);
+    arp[c].cnt = (uint8_t)k;
+}
+static void arp_tick(int c)
+{
+    int n = arp[c].cnt, m = eng.s.cs[c][A_ARP], i = arp[c].i, k;
+    int32_t l = arp_len(c);
+    if (!n)
+        return;
+    if (m == 1)
+        k = i % n;
+    else if (m == 2)
+        k = n - 1 - i % n;
+    else if (m == 3) {
+        k = n > 1 ? i % (2 * n - 2) : 0;
+        k = k < n ? k : 2 * n - 2 - k;
+    } else {
+        rs = rs * 1664525u + 1013904223u;
+        k = (int)((rs >> 16) % (uint32_t)n);
+    }
+    arp[c].i++;
+    if (arp[c].i >= 240)
+        arp[c].i = 0;
+    arp[c].rc += l;
+    note_on(c, tr_(c, arp[c].n[k]), arp[c].vel, (int32_t)((float)l * (0.08f + 1.1f * (float)eng.s.cs[c][A_GATE] * 0.007874016f)), eng.s.cs[c][A_GATE] > 115);
+}
+static void fire(int c, const step_t *s, int32_t len)   /* a step's note, its chord, or the arpeggio they start */
 {
     int slide = s->len >> 7, i;
     const int8_t *ch = CHORD[(s->mod & 15u) % NCHORD];
-    if (c >= C_JUNO) {
+    int32_t p = s->ps >> 4;
+    span[c] = (float)(p > 7 ? p - 16 : p) * 0.14f;
+    if (c >= C_303 && eng.s.cs[c][A_ARP]) {
+        arp[c].nk = 0;
         for (i = 0; i < 4; i++)
             if (ch[i] >= 0 && s->note + ch[i] < 127)
-                note_on(c, s->note + ch[i], s->vel, len, 0);
+                arp[c].key[arp[c].nk++] = (uint8_t)(s->note + ch[i]);
+        arp_fill(c);
+        arp[c].i = 0;
+        arp[c].rc = 0;
+        arp[c].left = len;
+        arp[c].live = 0;
+        arp[c].on = 1;
+        arp[c].vel = s->vel;
+        arp_tick(c);
+    } else if (c >= C_JUNO) {
+        for (i = 0; i < 4; i++)
+            if (ch[i] >= 0 && s->note + ch[i] < 127)
+                note_on(c, tr_(c, s->note + ch[i]), s->vel, len, 0);
         eng.hit[c]++;
     } else {
-        note_on(c, s->note, s->vel, len, slide);
+        note_on(c, c >= C_303 ? tr_(c, s->note) : s->note, s->vel, len, slide);
     }
 }
-
-static void do_step(void)                /* the pattern's step eng.step, now */
+static void key_on(int c, int n, int v)  /* a note from the keys or MIDI */
 {
-    const pattern_t *p = &eng.p[eng.cur];
+    int i;
+    span[c] = 0.0f;
+    if (c < C_303 || !eng.s.cs[c][A_ARP]) {
+        note_on(c, c >= C_303 ? tr_(c, n) : n, v, -1, 0);
+        return;
+    }
+    if (!arp[c].on || !arp[c].live) {
+        arp[c].nk = 0;
+        arp[c].i = 0;
+        arp[c].rc = 0;
+    }
+    for (i = 0; i < arp[c].nk; i++)
+        if (arp[c].key[i] == n)
+            return;
+    if (arp[c].nk >= 4)
+        return;
+    arp[c].key[arp[c].nk++] = (uint8_t)n;
+    arp[c].vel = (uint8_t)v;
+    arp_fill(c);
+    if (arp[c].nk == 1) {
+        arp[c].on = arp[c].live = 1;
+        arp_tick(c);
+    }
+}
+static void key_off(int c, int n)
+{
+    int i, j;
+    if (c >= C_303 && arp[c].on && arp[c].live) {
+        for (i = j = 0; i < arp[c].nk; i++)
+            if (arp[c].key[i] != n)
+                arp[c].key[j++] = arp[c].key[i];
+        arp[c].nk = (uint8_t)j;
+        arp_fill(c);
+        if (!j)
+            arp[c].on = 0;
+        return;
+    }
+    note_off(c, c >= C_303 ? tr_(c, n) : n);
+}
+
+int eng_songlen(void)
+{
+    int t, b, n = 0;
+    for (t = 0; t < NTRK; t++)
+        for (b = n; b < NSONG; b++)
+            if (eng.s.song[t][b] != SONG_END)
+                n = b + 1;
+    return n;
+}
+int eng_at(int t, int bar, int *off)
+{
+    int b = bar, p;
+    while (b > 0 && eng.s.song[t][b] == SONG_HOLD)
+        b--;
+    p = eng.s.song[t][b];
+    if (p >= NPAT)
+        return -1;
+    *off = (bar - b) * 16 % (eng.s.plen[p] == 32 ? 32 : 16);
+    return p;
+}
+
+static void launch(int c, const step_t *s, int32_t len)
+{
+    uint32_t n = 1u + (s->mod >> 4 & 3u);
+    sq[c].left = 0;
+    if (n > 1u) {
+        sq[c].left = (uint8_t)(n - 1u);
+        sq[c].ri = sq[c].rc = (int32_t)(spstep / (float)n);
+        sq[c].s = *s;
+        len = (int32_t)(spstep / (float)n * 0.7f);
+    }
+    fire(c, s, len);
+}
+static void play_pat(int pat, int at, int tick, int8_t *mo)      /* a pattern's step, all its channels */
+{
+    const pattern_t *p = &eng.p[pat];
     int c;
     for (c = 0; c < NCH; c++) {
-        step_t s = p->s[c][eng.step];
-        uint32_t n = 1u + (s.mod >> 4 & 3u), ch = s.mod >> 6;
+        int lp = eng.s.cs[c][A_LOOP];
+        step_t s = p->s[c][lp ? tick % lp : at];
+        uint32_t ch = s.mod >> 6;
         float l;
+        if (s.mx)
+            mo[c] = s.mx;
         if (!s.note || eng.s.mute[c])
             continue;
         if (ch) {
@@ -393,17 +610,39 @@ static void do_step(void)                /* the pattern's step eng.step, now */
         if (s.len & 128u)
             l += spstep * 0.25f;         /* into the next note: it finds the gate still up */
         else
-            l -= spstep * (c == C_303 ? 0.45f : 0.12f);
-        if (c == C_BREAK)
-            l += spstep * 0.12f;
-        sq[c].left = 0;
-        if (n > 1u) {
-            sq[c].left = (uint8_t)(n - 1u);
-            sq[c].ri = sq[c].rc = (int32_t)(spstep / (float)n);
-            sq[c].s = s;
-            l = spstep / (float)n * 0.7f;
+            l -= spstep * (c == C_303 ? 0.45f : c == C_BREAK ? 0.0f : 0.12f);
+        if (late[c].on) {                /* one still waiting: it goes now */
+            late[c].on = 0;
+            launch(c, &late[c].s, late[c].len);
         }
-        fire(c, &s, (int32_t)l);
+        if (s.ps & 15u) {
+            late[c].on = 1;
+            late[c].t = (int32_t)(spstep * (float)(s.ps & 15u) * 0.0625f);
+            late[c].len = (int32_t)l;
+            late[c].s = s;
+        } else {
+            launch(c, &s, (int32_t)l);
+        }
+    }
+}
+static int8_t mo_[NCH];
+static void do_step(void)                /* the step eng.step, now */
+{
+    int c, t, o;
+    for (c = 0; c < NCH; c++)
+        mo_[c] = 0;
+    if (eng.s.songmode && eng_songlen()) {
+        int bs = eng.tick & 15;
+        for (t = 0; t < NTRK; t++) {
+            int p = eng_at(t, eng.songpos, &o), b = eng.songpos;
+            if (p < 0 || eng.s.tmute[t])
+                continue;
+            while (b > 0 && eng.s.song[t][b] == SONG_HOLD)
+                b--;
+            play_pat(p, o + bs, (eng.songpos - b) * 16 + bs, mo_);
+        }
+    } else {
+        play_pat(eng.cur, eng.step, eng.tick, mo_);
     }
 }
 
@@ -417,15 +656,26 @@ static int extc;
 static uint8_t extgo;
 static float clkc;
 
+static void song_show(void)              /* what the screen follows: the first track that plays here */
+{
+    int t, o, p;
+    for (t = 0; t < NTRK; t++)
+        if (!eng.s.tmute[t] && (p = eng_at(t, eng.songpos, &o)) >= 0) {
+            eng.cur = (uint8_t)p;
+            eng.step = (uint8_t)(o + (eng.tick & 15));
+            return;
+        }
+    eng.step = (uint8_t)(eng.tick & 15);
+}
 static void start(void)
 {
     eng.playing = 1;
-    eng.songpos = 0;
-    if (eng.s.songmode && eng.s.song[0] != SONG_END)
-        eng.cur = eng.s.song[0] % NPAT;
-    else
-        eng.cur = eng.s.pat % NPAT;
+    eng.songpos = eng.s.lb > eng.s.la ? eng.s.la : 0;
     eng.step = 0;
+    eng.tick = 0;
+    eng.cur = eng.s.pat % NPAT;
+    if (eng.s.songmode && eng_songlen())
+        song_show();
     scount = 0;
     clkc = 0.0f;
     extc = 0;
@@ -436,7 +686,7 @@ static void stop(void)
     int i;
     eng.playing = 0;
     for (i = 0; i < NCH; i++)
-        sq[i].left = 0;
+        sq[i].left = late[i].on = arp[i].on = 0;
     t3.gate = v202.gate = 0;
     bk.on = bk.on ? 2 : 0;
     for (i = 0; i < NPOLY; i++)
@@ -472,20 +722,30 @@ void eng_ext(int m)
 
 static void next_step(void)
 {
-    int n = eng.s.plen[eng.cur] == 32 ? 32 : 16;
-    if (eng.step + 1 < n) {
+    int n = eng.s.plen[eng.cur] == 32 ? 32 : 16, len;
+    eng.tick++;
+    if (eng.s.songmode && (len = eng_songlen()) != 0) {
+        if (!(eng.tick & 15)) {          /* the next bar; at the end, or the loop's, back */
+            int q = eng.songpos + 1, lo = 0, hi = len;
+            if (eng.s.lb > eng.s.la) {
+                lo = eng.s.la;
+                hi = eng.s.lb;
+            }
+            if (q >= hi || q >= NSONG)
+                q = lo;
+            eng.songpos = (uint8_t)q;
+        }
+        song_show();
+        return;
+    }
+    if (eng.step + 1 < n) {              /* (another pattern chosen comes at this one's end) */
         eng.step++;
         return;
     }
     eng.step = 0;
-    if (eng.s.songmode && eng.s.song[0] != SONG_END) {
-        int q = eng.songpos + 1;
-        if (q >= NSONG || eng.s.song[q] == SONG_END)
-            q = 0;
-        eng.songpos = (uint8_t)q;
-        eng.cur = eng.s.song[q] % NPAT;
-    } else {
+    if (eng.cur != eng.s.pat % NPAT) {
         eng.cur = eng.s.pat % NPAT;
+        eng.tick = 0;
     }
 }
 
@@ -499,9 +759,9 @@ static void sequencer(void)
         int ch = nq[r].c, n = nq[r].n, v = nq[r].v;
         nqr++;
         if (v)
-            note_on(ch, n, v, -1, 0);
+            key_on(ch, n, v);
         else
-            note_off(ch, n);
+            key_off(ch, n);
     }
     if (eng.want_play != eng.playing && !eng.ext) {
         if (eng.want_play) {
@@ -538,6 +798,18 @@ static void sequencer(void)
         }
     } else {
         begun = 0;
+    }
+    for (c = 0; c < NCH; c++) {          /* shifted steps, arpeggios */
+        if (late[c].on && (late[c].t -= CK) <= 0) {
+            late[c].on = 0;
+            launch(c, &late[c].s, late[c].len);
+        }
+        if (arp[c].on) {
+            if (!eng.s.cs[c][A_ARP] || (!arp[c].live && (arp[c].left -= CK) <= 0))
+                arp[c].on = 0;
+            else if ((arp[c].rc -= CK) <= 0)
+                arp_tick(c);
+        }
     }
     for (c = 0; c < NCH; c++)            /* repeats */
         if (sq[c].left && (sq[c].rc -= CK) <= 0) {
@@ -662,40 +934,117 @@ static void r_hat(float *o)
 }
 
 /* ---------------------------------------------------------------- break --- */
+static void bk_step(void)                /* the playhead one sample on, by the slice's loop */
+{
+    bk.el++;
+    bk.pos += bk.dir;
+    if (bk.walk) {                       /* (the loop's slices in time: r_break moves it; past its slice, silence) */
+        if (bk.pos >= bk.b)
+            bk.pos = bk.b - 1;
+        return;
+    }
+    switch (bk.mode) {
+    case SM_LOOP:
+        if (bk.dir > 0 && bk.pos >= bk.b) {
+            bk.pos = bk.l;
+            bk.dc += bk.last - bk_at(bk.pos);
+        } else if (bk.dir < 0 && bk.pos < bk.l) {
+            bk.pos = bk.b - 1;
+            bk.dc += bk.last - bk_at(bk.pos);
+        }
+        break;
+    case SM_PING:
+        if (bk.dir > 0 && bk.pos >= bk.b) {
+            bk.pos = bk.b - 1;
+            bk.dir = -1;
+        } else if (bk.dir < 0 && bk.pos < bk.l) {
+            bk.pos = bk.l;
+            bk.dir = 1;
+        }
+        break;
+    case SM_THRU:
+        if (bk.pos >= eng_bk_n(bk.br))
+            bk.pos = 0;
+        if (bk.pos < 0)
+            bk.pos = eng_bk_n(bk.br) - 1;
+        break;
+    default:
+        if (bk.pos >= bk.b || bk.pos < bk.a) {
+            bk.pos = bk.pos >= bk.b ? bk.b - 1 : bk.a;
+            bk.on = 0;
+        }
+        break;
+    }
+}
 static void r_break(float *o)
 {
-    const uint8_t *q = eng.s.par[C_BREAK];
-    float ratio, g, r, d, hc, dv = 1.0f + 6.0f * PAR(4, 6) * PAR(4, 6), cr = PAR(4, 5), shr, mk, pn, gt = PAR(4, 2);
+    const uint8_t *q = ep[C_BREAK];
+    float ratio, g, r, d, hc, dv = 1.0f + 6.0f * PAR(4, 6) * PAR(4, 6), cr = PAR(4, 5), shr, mk, pn, gt = PAR(4, 2), fi, fo, sv;
+    int32_t last = eng_bk_n(bk.br) - 1;
     int i;
-    if (!bk.on)
+    if (usr_busy) {
+        bk.on = 0;
+        bkn[0] = bkn[1] = -1;
+    }
+    if (!bk.on && absf(bk.dc) < 1.0f && absf(bk.s2) < 1e-4f) {
+        bk.dc = bk.last = 0.0f;
+        eng.bkpos = -1;
         return;
-    ratio = ex2(((float)q[1] - 64.0f) * 0.041666667f);           /* quarter tones, about two octaves and a half each way */
+    }
+    ratio = ex2((((float)q[1] - 64.0f) * 0.5f + bk.pit + (float)eng.s.cs[C_BREAK][A_TRANS] - 64.0f) * 0.08333333f);
     if (q[7] >= 64)
-        ratio *= (float)eng.s.bpm / BREAKS[bk.b].bpm;
+        ratio *= (float)eng.s.bpm / bk.bpm;
     if (q[13]) {                                                  /* TAPE: each slice slows down as it plays */
         bk.shift += (1.0f - bk.shift) * coefms(900.0f - 800.0f * PAR(4, 13));
         ratio *= 1.0f - bk.shift * 0.95f;
     }
-    bk.rate = clampf(ratio * 0.5f, 0.02f, 3.0f);
+    bk.rate = clampf(ratio * 0.5f, 0.01f, 3.0f);
     if (q[2] < 127)
         bk.env -= bk.env * coefms(12.0f + 700.0f * gt * gt);
-    if (bk.on == 2) {
-        bk.gain -= bk.gain * coefms(1.5f);
-        if (bk.gain < 0.001f) {
+    if (bk.on == 2) {                                             /* let go: 1.5 ms */
+        bk.env -= bk.env * coefms(1.5f);
+        if (bk.env < 0.001f)
             bk.on = 0;
-            return;
-        }
-    } else {
-        bk.gain += (1.0f - bk.gain) * 0.6f;
     }
-    if (q[9]) {                                                   /* ROLL: the slice again and again, 1/8 .. 1/64 */
+    if (bk.walk && bk.on) {                                       /* the whole loop by its slices: the clock runs at the song's tempo, */
+        const slice_t *z = eng.s.sl[bk.br];                       /* each slice starts when the clock gets to it */
+        float was = bk.vt, e = (float)(eng.s.sl[bk.br][16].en * 4);
+        int k;
+        bk.vt += (float)CK * 0.5f * (float)eng.s.bpm / bk.bpm;
+        for (k = 0; k < eng.s.ns[bk.br]; k++)
+            if ((float)(z[k].st * 4) > was && (float)(z[k].st * 4) <= bk.vt && z[k].st >= eng.s.sl[bk.br][16].st) {
+                bk.dc += bk.last;
+                bk.pos = z[k].st * 4;
+                bk.b = z[k].en * 4;
+                bk.dc -= bk_at(bk.pos);
+                bk.el = 100;
+            }
+        if (bk.vt >= e) {
+            if (eng.s.sl[bk.br][16].flag & 3) {                   /* round again, on time */
+                float over = bk.vt - e;
+                float v = bk.dc + bk.last;
+                bk_go(16);
+                bk.dc = v;
+                bk.vt = (float)bk.l + over;
+                bk.pos = bk.l;
+                if (z[0].st * 4 <= bk.l && z[0].en * 4 > bk.l)
+                    bk.b = z[0].en * 4;
+            } else {
+                bk.on = 0;
+            }
+        } else if (was <= (float)bk.a && z[0].st * 4 <= bk.a && z[0].en * 4 > bk.a) {
+            bk.b = z[0].en * 4;
+        }
+    }
+    if (q[9] && bk.on) {                                          /* ROLL: the slice again and again, 1/8 .. 1/64 */
         static const float RL[4] = {2.0f, 1.0f, 0.5f, 0.25f};
         bk.rollc += CK;
         if ((float)bk.rollc >= spstep * RL[q[9] >> 5 & 3]) {
             bk.rollc = 0;
-            bk_slice(bk.slice);
+            bk_go(bk.sl);
         }
     }
+    eng.bkpos = bk.on ? bk.pos : -1;
     bk.pt -= bk.pt * coefms(14.0f);
     pn = 1.0f + PAR(4, 11) * 1.6f * bk.pt;
     bk.shc = wrap(bk.shc + 0.35f * CK / SRATE);
@@ -706,14 +1055,39 @@ static void r_break(float *o)
     hc = 0.0008f + 0.12f * PAR(4, 10) * PAR(4, 10);
     shr = cr > 0.0f ? 1.0f - 0.9f * cr : 1.0f;
     mk = ex2(15.0f - 11.0f * cr);
+    sv = (float)(bk.b - bk.a);
+    fi = 1.0f / (bk.fi ? sv * (float)bk.fi * 0.0625f : 6.0f);     /* never none: 6 samples in, 48 out, against clicks */
+    fo = 1.0f / (bk.fo ? sv * (float)bk.fo * 0.0625f : 48.0f);
     for (i = 0; i < CK; i++) {
-        float s, h, bp;
-        bk.frac += bk.rate;
-        while (bk.frac >= 1.0f) {
-            bk.frac -= 1.0f;
-            bk_next();
+        float s = 0.0f, h, bp;
+        if (bk.on) {
+            int32_t nx;
+            float e;
+            bk.frac += bk.rate;
+            while (bk.frac >= 1.0f && bk.on) {
+                bk.frac -= 1.0f;
+                bk_step();
+            }
+            nx = bk.pos + bk.dir;
+            nx = nx < 0 ? 0 : nx > last ? last : nx;
+            s = bk_at(bk.pos);
+            s += (bk_at(nx) - s) * bk.frac;
+            e = (float)(bk.el + 1) * fi;
+            if (e < 1.0f)
+                s *= e;
+            if (bk.mode == SM_OFF || bk.walk) {
+                e = (float)(bk.dir > 0 ? bk.b - 1 - bk.pos : bk.pos - bk.a) * fo;
+                if (e < 1.0f)
+                    s *= e;
+            }
+            s *= bk.gain;
+            bk.last = s;
+        } else {
+            bk.dc += bk.last;
+            bk.last = 0.0f;
         }
-        s = ((float)bk.prev + (float)(bk.cur - bk.prev) * bk.frac) * 3.0517578e-5f;
+        bk.dc *= 0.965f;
+        s = (s + bk.dc) * 3.0517578e-5f;
         if (cr > 0.0f) {
             bk.sh += shr;
             if (bk.sh >= 1.0f) {
@@ -722,7 +1096,7 @@ static void r_break(float *o)
             }
             s = bk.h2;
         }
-        s = soft(s * dv * pn) * bk.env * bk.gain;
+        s = soft(s * dv * pn) * bk.env;
         bk.h1 += hc * (s - bk.h1);
         s -= bk.h1;
         h = (s - (r + g) * bk.s1 - bk.s2) * d;
@@ -731,6 +1105,251 @@ static void r_break(float *o)
         s = g * bp + bk.s2;
         bk.s2 = g * bp + s;
         o[i] = s * bk.vel * 0.95f;
+    }
+}
+
+/* the sample's editor: its markers */
+static void sl_def(slice_t *q, int32_t st, int32_t en, int mode)
+{
+    q->st = q->lp = (uint16_t)st;
+    q->en = (uint16_t)en;
+    q->vol = 64;
+    q->pit = 0;
+    q->flag = (uint8_t)mode;
+    q->fade = 0;
+}
+static void sl_ends(int b, const uint16_t *st, int n)    /* n slices, each to where the next begins; the rest repeat them */
+{
+    int i;
+    n = n < 1 ? 1 : n > 16 ? 16 : n;
+    eng.s.ns[b] = (uint8_t)n;
+    for (i = 0; i < n; i++)
+        sl_def(&eng.s.sl[b][i], st[i], i + 1 < n ? st[i + 1] : eng.s.sl[b][16].en, SM_OFF);
+    for (; i < 16; i++)
+        eng.s.sl[b][i] = eng.s.sl[b][i % n];
+}
+void eng_slice_reset(int b)
+{
+    int n = 1;
+    sl_def(&eng.s.sl[b][16], 0, eng_bk_n(b) / 4, SM_LOOP);
+    eng.s.beats[b] = 0;
+    if (b >= NBREAKS) {
+        if (eng_bk_n(b) >= 256)
+            eng_slice_auto(b, 1);
+        else
+            sl_ends(b, &eng.s.sl[b][16].st, 1);
+        return;
+    }
+    while (n < 16 && BREAKS[b].st[n] > BREAKS[b].st[n - 1])
+        n++;
+    sl_ends(b, BREAKS[b].st, n);
+    if (n == 16 && BREAKS[b].st[15] < BREAKS[b].n / 4 * 9 / 16)     /* four bars, marked for the first two */
+        eng.s.sl[b][15].en = (uint16_t)(BREAKS[b].st[15] + BREAKS[b].st[1]);
+}
+void eng_slice_grid(int b, int n)
+{
+    const slice_t *w = &eng.s.sl[b][16];
+    uint16_t st[16];
+    int i;
+    for (i = 0; i < n; i++)
+        st[i] = (uint16_t)(w->st + (w->en - w->st) * i / n);
+    sl_ends(b, st, n);
+}
+static float lg2(float x)                /* log2, within 0.01 */
+{
+    fb_t b;
+    float e;
+    b.f = x < 1e-12f ? 1e-12f : x;
+    e = (float)((b.i >> 23) - 127);
+    b.i = (b.i & 0x7FFFFF) | 0x3F800000;
+    return e + (b.f - 1.0f) * (1.4425449f - 0.7181452f * (b.f - 1.0f) + 0.2756f * (b.f - 1.0f) * (b.f - 1.0f));
+}
+/* The hit finder. The level of the sound's edges (its difference, so that a hat counts beside a kick) is followed in
+ * hops of 3 ms, in octaves; a hit is where it jumps over all of the 12 ms before. The biggest jumps are taken, a jump
+ * weighing more the louder it lands; none nearer to another than 45 ms; at most sixteen. */
+#define NHOP 2400
+int eng_slice_auto(int b, int sens)
+{
+    static int16_t t[BKB] ENG_POOL;
+    static float lv[NHOP];
+    static const float THR[3] = {2.4f, 1.3f, 0.7f};
+    const slice_t *w = &eng.s.sl[b][16];
+    int32_t a = w->st * 4, n = (w->en - w->st) * 4, hop = 64, i, k = -1, m = 0, c = 0, gap, cnt = 0;
+    float e = 0.0f, prev = 0.0f, top = -40.0f, j1, j2;
+    int16_t at[17];
+    float wt[17];
+    uint16_t st[16];
+    while (n / hop > NHOP)
+        hop *= 2;
+    for (i = 0; i < n && m < NHOP; i++) {
+        float x;
+        if ((a + i) >> 8 != k) {
+            k = (a + i) >> 8;
+            eng_block(b, k, t);
+        }
+        x = (float)t[(a + i) & (BKB - 1)] * 3.0517578e-5f;
+        if (!i)
+            prev = x;
+        e += (x - prev) * (x - prev) + 0.003f * x * x;
+        prev = x;
+        if (++c == hop) {
+            lv[m] = lg2(e);
+            top = lv[m] > top ? lv[m] : top;
+            m++;
+            e = 0.0f;
+            c = 0;
+        }
+    }
+    for (i = 0; i < m; i++)              /* 30 dB under the loudest is silence */
+        if (lv[i] < top - 10.0f)
+            lv[i] = top - 10.0f;
+    gap = 1000 / hop;
+    for (i = 0; i < m; i++) {            /* the sixteen best so far, in order of place */
+        float d = i ? 99.0f : 0.0f, up;
+        for (c = 1; c <= 4 && i; c++) {  /* the jump: this hop and the next, over the loudest of the four before */
+            up = i - c >= 0 ? lv[i - c] : top - 10.0f;
+            j1 = lv[i] - up;
+            j2 = (i + 1 < m ? lv[i + 1] : lv[i]) - up;
+            j1 = j2 > j1 && lv[i] - up > 0.35f * (j2) ? j2 : j1;
+            d = j1 < d ? j1 : d;
+        }
+        d *= 1.0f + 0.12f * (lv[i] - top);       /* (at 24 dB down a jump counts a tenth) */
+        if (i && d < THR[sens < 0 ? 0 : sens > 2 ? 2 : sens])
+            continue;
+        if (!i)
+            d = 1000.0f;                 /* the first slice is the loop's start */
+        if (cnt && i - at[cnt - 1] < gap) {      /* too near the last: the bigger of the two */
+            if (d <= wt[cnt - 1])
+                continue;
+            cnt--;
+        }
+        at[cnt] = (int16_t)i;
+        wt[cnt++] = d;
+        if (cnt > 16) {                  /* one too many: the least goes */
+            int lo = 1;
+            for (c = 2; c < cnt; c++)
+                if (wt[c] < wt[lo])
+                    lo = c;
+            for (c = lo; c + 1 < cnt; c++) {
+                at[c] = at[c + 1];
+                wt[c] = wt[c + 1];
+            }
+            cnt--;
+        }
+    }
+    for (i = 0; i < cnt; i++) {          /* a hair before the jump, so that no attack is cut */
+        c = at[i] * hop - 40;
+        st[i] = (uint16_t)(w->st + (c > 0 ? c / 4 : 0));
+    }
+    sl_ends(b, st, cnt);
+    return cnt;
+}
+
+int eng_usr_free(void)
+{
+    int i, n = NUB;
+    for (i = 0; i < NUSR; i++)
+        n -= usr.u[i].nb;
+    return n;
+}
+int eng_usr_begin(int u, int nb, int32_t n, const char *name)
+{
+    int i, j, k, z = 0;
+    if (nb < 0 || nb > eng_usr_free() + usr.u[u].nb || n > nb * BKB || n < 0)
+        return -1;
+    usr_busy = 1;
+    usr.u[u].n = usr.u[u].nb = 0;
+    for (i = 0; i < NUSR; i++) {         /* the others moved down, the lowest first, so the room is in one piece at the end */
+        int b = -1;
+        for (j = 0; j < NUSR; j++)
+            if (usr.u[j].nb && usr.u[j].at >= z && (b < 0 || usr.u[j].at < usr.u[b].at))
+                b = j;
+        if (b < 0)
+            break;
+        for (k = 0; k < usr.u[b].nb && usr.u[b].at != z; k++)
+            for (j = 0; j < BKB / 2 + 3; j++)
+                usr.blk[z + k][j] = usr.blk[usr.u[b].at + k][j];
+        usr.u[b].at = (uint16_t)z;
+        z += usr.u[b].nb;
+    }
+    usr.u[u].at = (uint16_t)z;
+    usr.u[u].nb = (uint16_t)nb;
+    usr.u[u].n = n;
+    for (i = 0; i < 7 && name[i]; i++)
+        usr.u[u].name[i] = name[i];
+    usr.u[u].name[i] = 0;
+    return 0;
+}
+void eng_usr_end(int u)
+{
+    eng_slice_reset(NBREAKS + u);
+    usr_busy = 0;
+}
+void eng_slice_norm(int b)
+{
+    static int16_t t[BKB];
+    int s;
+    for (s = 0; s < 16; s++) {
+        slice_t *q = &eng.s.sl[b][s];
+        int32_t i, k = -1, pk = 1, v;
+        for (i = q->st * 4; i < q->en * 4; i++) {
+            if (i >> 8 != k) {
+                k = i >> 8;
+                eng_block(b, k, t);
+            }
+            v = t[i & (BKB - 1)];
+            v = v < 0 ? -v : v;
+            pk = v > pk ? v : pk;
+        }
+        v = 64 * 30000 / pk;
+        q->vol = (uint8_t)(v > 127 ? 127 : v);
+    }
+}
+void eng_fix(void)
+{
+    int i, k;
+    for (k = 0; k < NTRK; k++)
+        for (i = 0; i < NSONG; i++)
+            if (eng.s.song[k][i] >= NPAT && eng.s.song[k][i] != SONG_HOLD)
+                eng.s.song[k][i] = SONG_END;
+    if (eng.s.lb > NSONG || eng.s.la >= eng.s.lb)
+        eng.s.la = eng.s.lb = 0;
+    for (i = 0; i < NCH; i++) {
+        uint8_t *q = eng.s.cs[i];
+        q[A_ARP] = (uint8_t)(q[A_ARP] % NARP);
+        q[A_RATE] = (uint8_t)(q[A_RATE] % 6);
+        q[A_RANGE] &= 3;
+        q[A_GATE] &= 127;
+        q[A_LOOP] = q[A_LOOP] > NSTEP ? 0 : q[A_LOOP];
+        q[A_TRANS] = q[A_TRANS] < 40 || q[A_TRANS] > 88 ? 64 : q[A_TRANS];
+        q[A_MODTO] = q[A_MODTO] >= NP || !PAR_NAME[i][q[A_MODTO]] ? 3 : q[A_MODTO];
+    }
+    k = 0;
+    for (i = 0; i < NUSR; i++) {         /* the samples' places: inside the room, and not over each other's sum */
+        usr.u[i].name[7] = 0;
+        k += usr.u[i].nb;
+        if (usr.u[i].at + usr.u[i].nb > NUB || usr.u[i].n > usr.u[i].nb * BKB || usr.u[i].n < 0 || k > NUB) {
+            k -= usr.u[i].nb;
+            usr.u[i].nb = 0;
+            usr.u[i].n = 0;
+        }
+    }
+    for (i = 0; i < NBK; i++) {
+        int n = eng_bk_n(i) / 4;
+        if (eng.s.ns[i] < 1 || eng.s.ns[i] > 16 || eng.s.beats[i] > 64) {
+            eng_slice_reset(i);
+            continue;
+        }
+        for (k = 0; k < NSL && n; k++) {
+            slice_t *q = &eng.s.sl[i][k];
+            if (q->en > n || q->st + 16 > q->en) {
+                eng_slice_reset(i);
+                break;
+            }
+            if (q->lp < q->st || q->lp + 16 > q->en)
+                q->lp = q->st;
+            q->vol &= 127;
+        }
     }
 }
 
@@ -776,7 +1395,7 @@ static void r_303(float *o)
 {
     const int C = C_303;
     float acc = PAR(C, 1), cut = PAR(C, 3), res = PAR(C, 4), em = PAR(C, 5), fc, k, inc, a0, a1, da, atk, wv = PAR(C, 14), sub = PAR(C, 13),
-          dg = PAR(C, 2), fm = PAR(C, 11), rng = PAR(C, 16), mu = PAR(C, 15), thin, sd = eng.s.par[C][17] >= 64 ? 0.25f : 0.5f, w, vol;
+          dg = PAR(C, 2), fm = PAR(C, 11), rng = PAR(C, 16), mu = PAR(C, 15), thin, sd = ep[C][17] >= 64 ? 0.25f : 0.5f, w, vol;
     dio_t c;
     int i, acct = t3.acc && acc > 0.0f;
     if (!t3.gate && t3.amp < 0.0002f) {
@@ -787,7 +1406,7 @@ static void r_303(float *o)
     /* pitch: the slide is an RC, 60 ms on the original */
     t3.note += (t3.tgt - t3.note) * (t3.slide || t3.note != t3.tgt ? coefms(4.0f + 140.0f * PAR(C, 7) * PAR(C, 7)) : 1.0f);
     t3.dr += 0.002f * noise() - 0.0008f * t3.dr;
-    inc = hz(t3.note + ((float)eng.s.par[C][0] - 64.0f) * 0.2f + t3.dr * PAR(C, 20) * 6.0f) / SRATE;
+    inc = hz(t3.note + ((float)ep[C][0] - 64.0f) * 0.2f + t3.dr * PAR(C, 20) * 6.0f) / SRATE;
     /* the main envelope: DECAY, or ACDEC on an accent (fixed short on the original) */
     t3.env -= t3.env * coefms(acct ? 60.0f + 1400.0f * PAR(C, 8) * PAR(C, 8) : 90.0f + 1900.0f * PAR(C, 6) * PAR(C, 6));
     /* the accent's sweep: a capacitor charged by accented envelopes. It has not emptied when the next one comes, so accents in a row climb */
@@ -903,7 +1522,7 @@ static void r_202(float *o)
     const int C = C_202;
     voice_t *v = &v202;
     float l = lfo_run(0, PAR(C, 14)), e, a0 = v->amp, da, inc, fc, pw, sw = PAR(C, 7), pu = PAR(C, 8), sb = PAR(C, 9), nz = PAR(C, 10),
-          dg = 1.0f + 5.0f * PAR(C, 2) * PAR(C, 2), sd = eng.s.par[C][19] >= 64 ? 0.25f : 0.5f, gl = PAR(C, 18), em = PAR(C, 5);
+          dg = 1.0f + 5.0f * PAR(C, 2) * PAR(C, 2), sd = ep[C][19] >= 64 ? 0.25f : 0.5f, gl = PAR(C, 18), em = PAR(C, 5);
     lad_t f;
     int i;
     if (!v->gate && v->amp < 0.0002f && v->e == 0.0f)
@@ -912,7 +1531,7 @@ static void r_202(float *o)
     v->note += (v->tgt - v->note) * (gl > 0.0f || v->hp > 0.5f || v->note != v->tgt ? coefms(2.0f + (gl > 0.0f ? 400.0f * gl * gl : 40.0f)) : 1.0f);
     v->amp = e * (0.35f + 0.65f * v->vel);
     da = (v->amp - a0) / CK;
-    inc = hz(v->note + ((float)eng.s.par[C][0] - 64.0f) + l * PAR(C, 15) * PAR(C, 15) * 7.0f) / SRATE;
+    inc = hz(v->note + ((float)ep[C][0] - 64.0f) + l * PAR(C, 15) * PAR(C, 15) * 7.0f) / SRATE;
     if (inc > 0.4f)
         inc = 0.4f;
     pw = clampf(0.5f - 0.44f * absf(PAR(C, 1) * 2.0f - 1.0f) + 0.42f * l * PAR(C, 16), 0.05f, 0.95f);
@@ -944,7 +1563,7 @@ static void r_juno(float *ol, float *or_)    /* the Alpha Juno: a DCO whose saw 
 {
     const int C = C_JUNO;
     float l = lfo_run(1, PAR(C, 14)), sum[CK], sw = PAR(C, 7), pu = PAR(C, 8), sb = PAR(C, 9), nz = PAR(C, 10), hpc = 0.002f + 0.09f * PAR(C, 17) * PAR(C, 17),
-          ch = PAR(C, 2), pwr = PAR(C, 18), pwm = PAR(C, 1), tune = (float)eng.s.par[C][0] - 64.0f, pw0;
+          ch = PAR(C, 2), pwr = PAR(C, 18), pwm = PAR(C, 1), tune = (float)ep[C][0] - 64.0f, pw0;
     int i, j, any = 0;
     static float tail;
     for (i = 0; i < CK; i++)
@@ -1023,8 +1642,8 @@ static void r_obx(float *ol, float *or_)     /* the OB-X: two VCOs a voice, cros
 {
     const int C = C_OBX;
     static const float DT[NPOLY] = {-0.045f, 0.03f, 0.06f, -0.02f}, PN[NPOLY] = {-0.8f, 0.7f, -0.35f, 0.4f};
-    float l = lfo_run(2, PAR(C, 14)), v1 = PAR(C, 7), v2 = PAR(C, 8), sh = PAR(C, 9), nz = PAR(C, 10), xm = PAR(C, 2), tune = (float)eng.s.par[C][0] - 64.0f,
-          gl = PAR(C, 18), sp = PAR(C, 19), md = PAR(C, 20), det = PAR(C, 1) * PAR(C, 1) * 0.6f, o2 = (float)(eng.s.par[C][17] * 25 / 128),
+    float l = lfo_run(2, PAR(C, 14)), v1 = PAR(C, 7), v2 = PAR(C, 8), sh = PAR(C, 9), nz = PAR(C, 10), xm = PAR(C, 2), tune = (float)ep[C][0] - 64.0f,
+          gl = PAR(C, 18), sp = PAR(C, 19), md = PAR(C, 20), det = PAR(C, 1) * PAR(C, 1) * 0.6f, o2 = (float)(ep[C][17] * 25 / 128),
           r = 1.7f - 1.62f * PAR(C, 4), lpg = md < 0.5f ? 1.0f : 2.0f - 2.0f * md, hpg = md < 0.5f ? 2.0f * md : 1.0f;
     int i, j;
     for (j = 0; j < NPOLY; j++) {
@@ -1085,7 +1704,7 @@ static int16_t ring[RN][2] ENG_POOL;
 #define R1 1327
 #define R2 1523
 #define R3 1871
-static float rv[R0 + R1 + R2 + R3] ENG_POOL, ra[347] ENG_POOL;
+static float rv[R0 + R1 + R2 + R3], ra[347];     /* (in .bss: the pool has the platform's canvas in it as well) */
 static uint32_t dw, rw;
 static int ri[4], rai;
 static float rlp[4], dlp[2], dhp[2], dol[2], dnl[2], rol[2], rnl[2], dt_now;
@@ -1146,6 +1765,17 @@ void eng_process(float *L, float *R)
     float pump = FXP(X_PUMP), dtgt;
     int c, i, md;
     sequencer();
+    for (c = 0; c < NCH; c++) {
+        const uint8_t *k = eng.s.par[c];
+        for (i = 0; i < NP; i++)
+            ep[c][i] = k[i];
+        if (mo_[c] && eng.playing) {
+            int m = eng.s.cs[c][A_MODTO], v;
+            m = m < NP ? m : 3;
+            v = ep[c][m] + mo_[c];
+            ep[c][m] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        }
+    }
     for (c = 0; c < NCH; c++)
         for (i = 0; i < CK; i++)
             bus[c][i] = 0.0f;
@@ -1183,6 +1813,7 @@ void eng_process(float *L, float *R)
             const uint8_t *m = eng.s.mix[c];
             const float *a = bus[c], *b = c == C_JUNO ? js : c == C_OBX ? os : bus[c];
             float v = (float)m[M_VOL] * 0.007874016f, p = ((float)m[M_PAN] - 64.0f) * 0.015625f, tl, tr, ds, rr, ql, qr;
+            p = clampf(p + span[c], -1.0f, 1.0f);
             v = eng.s.mute[c] && !eng.playing ? v * v : eng.s.mute[c] ? 0.0f : v * v;
             if (c > C_HAT)
                 v *= 1.0f - pump * duck * 0.92f;
@@ -1356,6 +1987,8 @@ static void put(int p, int c, int st, int note, int vel, int len, int mod)
     s->vel = (uint8_t)vel;
     s->len = (uint8_t)len;
     s->mod = (uint8_t)mod;
+    s->ps = 0;
+    s->mx = 0;
 }
 static void drum(int p, int c, const char *s)        /* x a hit, X loud, o long, r twice */
 {
@@ -1387,7 +2020,6 @@ static void loop(int p, const char *s)               /* slices 0-9 a-f */
 }
 void eng_demo(void)
 {
-    static const uint8_t SONG[] = {0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5};
     int i, c;
     uint8_t *z = (uint8_t *)eng.p;
     for (i = 0; i < (int)sizeof eng.p; i++)
@@ -1413,8 +2045,24 @@ void eng_demo(void)
     eng.s.swing = 0;
     eng.s.songmode = 0;
     eng.s.pat = 0;
-    for (i = 0; i < NSONG; i++)
-        eng.s.song[i] = i < (int)sizeof SONG ? SONG[i] : SONG_END;
+    for (c = 0; c < NTRK; c++)
+        for (i = 0; i < NSONG; i++)
+            eng.s.song[c][i] = SONG_END;
+    for (i = 0; i < 24; i++) {                                       /* six patterns of two bars, each twice */
+        eng.s.song[0][i] = i & 1 ? SONG_HOLD : (uint8_t)(i / 4);
+        if (i >= 8 && i < 20)                                        /* and over the middle of it the arpeggio */
+            eng.s.song[1][i] = i & 1 ? SONG_HOLD : 6;
+    }
+    for (i = 0; i < NTRK; i++)
+        eng.s.tmute[i] = 0;
+    eng.s.la = eng.s.lb = 0;
+    for (c = 0; c < NCH; c++) {
+        static const uint8_t K[NCS] = {0, 3, 1, 70, 0, 64, 3};
+        for (i = 0; i < NCS; i++)
+            eng.s.cs[c][i] = K[i];
+    }
+    for (i = 0; i < NBK; i++)
+        eng_slice_reset(i);
 #define K4 "X...X...X...X...X...X...X...X..."
     drum(0, C_KICK, K4);                                             /* 1: acid and the machine */
     drum(0, C_CLAP, "....x.......x.......x.......x...");
@@ -1452,6 +2100,15 @@ void eng_demo(void)
     put(5, C_OBX, 0, 57, 90, 14, 5);
     put(5, C_OBX, 16, 53, 90, 7, 6);
     put(5, C_OBX, 24, 55, 90, 7, 4);
+    for (i = 0; i < 32; i++) {                                       /* 7: sixteenths going up and down, over the others */
+        static const char N[] = "a.ehl.he";
+        static const uint8_t R[4] = {57, 57, 53, 55};
+        if (N[i % 8] != '.') {
+            put(6, C_202, i, R[i / 8] + 12 + N[i % 8] - 'a', i % 4 ? 70 : 96, 1, 0);
+            eng.p[6].s[C_202][i].ps = (uint8_t)((i & 1 ? 12 : 4) << 4);
+        }
+        eng.p[6].s[C_202][i].mx = (int8_t)(i < 16 ? i * 2 : 62 - i * 2);
+    }
 }
 
 void eng_reset_audio(void)
@@ -1483,6 +2140,12 @@ void eng_panic(void)
 }
 void eng_init(void)
 {
+    uint32_t i;
+    for (i = 0; i < sizeof eng; i++)     /* (the pool's RAM comes as it was) */
+        ((volatile uint8_t *)&eng)[i] = 0;
+    for (i = 0; i < sizeof usr.u; i++)
+        ((volatile uint8_t *)usr.u)[i] = 0;
+    eng.bkpos = -1;
     eng.polymax = NPOLY;
     eng_reset_audio();
     eng_demo();

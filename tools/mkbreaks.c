@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0
- * KAOS LOOPS: makes the six breakbeats. Your own recordings, if breaks/ has them (breaks/README.md), take a break's
+ * KAOS LOOPS: makes the eight breakbeats. Your own recordings, if breaks/ has them (breaks/README.md), take a break's
  * place. Otherwise no recording is used: every drum hit below is synthesised, and the
  * patterns are played by this program in the manner of six well-known breaks. Output: a C source with the audio as
  * 4-bit IMA ADPCM, 22,050 Hz, 16 slices (eighth notes) a break, each slice with its own decoder state.
@@ -90,7 +90,8 @@ typedef struct {
     const char *name; double bpm, swing, kf, sf, ring, drive, roomy;
     struct { char inst; const char *p; } row[8];
 } brk_t;
-static const brk_t B[6] = {
+#define NB 8
+static const brk_t B[NB] = {
     {"AMEN", 137, .04, 62, 212, 1.35, 1.9, .55, {
         {'k', "9.8.......87...." "..98......8....."}, {'s', "....9..4.4..9..4" ".4..9..4.4....9."},
         {'r', "8.6.8.6.8.6.8.6." "8.6.8.6.8......."}, {'c', "................" "..........8....."}}},
@@ -110,6 +111,12 @@ static const brk_t B[6] = {
     {"HOTPANTS", 110, .06, 64, 204, .9, 1.5, .35, {
         {'k', "9.8....8..8....." "9.8....8..8..7.."}, {'s', "....9..4....9.4." "....9..4.4..9..5"},
         {'h', "7676767676767676" "7676767676767676"}, {'t', "....8.......8..." "....8.......8..."}}},
+    {"SYNTHSUB", 94, .06, 57, 184, .85, 1.5, .3, {
+        {'k', "9.8....8.89...8." "9.8....8.89....8"}, {'s', "....9.......9..." "....9.......9..."},
+        {'h', "7.6.7.6.7.6.7.6." "7.6.7.6.7.6.7.6."}}},
+    {"HIHACHE", 105, .04, 61, 206, 1.0, 1.4, .35, {
+        {'k', "9..8...98...8..." "9..8.....8..9..."}, {'s', "....9.......9..." "....9.......9..."},
+        {'h', "7.6.7.6.7.6.7.6." "7.6.7.6.7.6.7.6."}}},
 };
 
 static void wav(const char *dir, const char *n, const int16_t *d, int c)
@@ -118,10 +125,13 @@ static void wav(const char *dir, const char *n, const int16_t *d, int c)
     FILE *f; snprintf(p, sizeof p, "%s/break-%s.wav", dir, n);
     if ((f = fopen(p, "wb"))) { fwrite(h, 4, 11, f); fwrite(d, 2, c, f); fclose(f); }
 }
-static void slices(const char *dir, const char *n, const int16_t *d, int len)
+static void slices(const char *dir, const char *n, const int16_t *d, int tot, const int *st)
 {
-    char p[40]; int i;
-    for (i = 0; i < 16; i++) { snprintf(p, sizeof p, "%s-slice-%02d", n, i + 1); wav(dir, p, d + i * len, len); }
+    char p[40]; int i, e;
+    for (i = 0; i < 16; i++) {
+        e = i < 15 && st[i + 1] > st[i] ? st[i + 1] : tot;
+        snprintf(p, sizeof p, "%s-slice-%02d", n, i + 1); wav(dir, p, d + st[i], e - st[i]);
+    }
 }
 /* ---- your own recordings: WAV, 16 / 24 / 32-bit or float, any rate, mono or stereo -> 22,050 Hz mono, -1..1 */
 static uint32_t le(const uint8_t *p, int n) { uint32_t v = 0; while (n--) v = v << 8 | p[n]; return v; }
@@ -163,32 +173,51 @@ static double *rdwav(const char *path, int *cnt)
 bad:
     fprintf(stderr, "%s: not a WAV this can read (16, 24 or 32-bit)\n", path); exit(1);
 }
-/* breaks/NAME.wav a loop, or breaks/NAME/01.wav .. 16.wav one-shots; 0 if there is neither */
-static int16_t *import(const char *n, int *slen, double *bpm)
+/* breaks/NAME.wav a loop, with breaks/NAME.cut (tools/cutbreaks.py: the tempo, the 16 slices' starts in seconds) or
+ * without; or breaks/NAME/01.wav .. 16.wav one-shots. 0 if there is neither. st: where the slices start */
+static int16_t *import(const char *n, int *tot, double *bpm, int *st)
 {
-    char p[300]; int c, i, j, bars, hit = 0, L[16] = {0}; double *x, *y[16] = {0}, pk = 1e-6, d; int16_t *o;
+    char p[300]; int c, i, j, k, bars, hit = 0, all = 0, L[16] = {0}; double *x, *y[16] = {0}, pk = 1e-6, d; int16_t *o; FILE *f;
     snprintf(p, sizeof p, "breaks/%s.wav", n);
     if ((x = rdwav(p, &c))) {
-        d = c / 22050.0;                                   /* two bars is what a break has: a file reads as 1, 2 or 4 */
+        d = c / 22050.0;                                   /* its length is its tempo: 1, 2 or 4 bars */
         *bpm = 480 / d; bars = 2;
-        if (*bpm > 190) { *bpm /= 2; bars = 1; } else if (*bpm < 65) { *bpm *= 2; bars = 4; }
+        if (*bpm > 150) { *bpm /= 2; bars = 1; } else if (*bpm < 75) { *bpm *= 2; bars = 4; }
         if (*bpm < 65 || *bpm > 190) { fprintf(stderr, "%s: %.2f s is not 1, 2 or 4 bars of 65 to 190 BPM; trim it to a loop\n", p, d); exit(1); }
-        *slen = (int)(22050 * 30 / *bpm) & ~1; o = calloc(*slen * 16 + 4, 2);
-        for (i = 0; i < *slen * 16; i++) { j = bars == 1 ? i % (*slen * 8) : i; if (j < c && fabs(x[j]) > pk) pk = fabs(x[j]); }
-        for (i = 0; i < *slen * 16; i++) { j = bars == 1 ? i % (*slen * 8) : i; o[i] = j < c ? (int16_t)lrint(x[j] / pk * 31000) : 0; }
-        fprintf(stderr, "%-9s from %s: %d bar%s\n", n, p, bars, bars > 1 ? "s" : ""); free(x); return o;
+        *tot = c & ~1;
+        for (i = 0; i < 16; i++) st[i] = (int)((double)c * (i % (bars * 8)) / (bars * 8));
+        snprintf(p, sizeof p, "breaks/%s.cut", n);
+        if ((f = fopen(p, "r"))) {
+            if (fscanf(f, "%lf", &d) != 1 || d < 40 || d > 300) { fprintf(stderr, "%s: no tempo\n", p); exit(1); }
+            *bpm = d; bars = (int)(c / 22050.0 * d / 240 + .5);
+            for (i = 0; i < 16; i++) {
+                if (fscanf(f, "%lf", &d) != 1 || d < 0 || d * 22050 > c - 64) { fprintf(stderr, "%s: slice %d\n", p, i + 1); exit(1); }
+                st[i] = (int)(d * 22050);
+            }
+            fclose(f);
+        }
+        o = calloc(*tot + 4, 2);
+        for (i = 0; i < *tot; i++) if (fabs(x[i]) > pk) pk = fabs(x[i]);
+        for (i = 0; i < *tot; i++) o[i] = (int16_t)lrint(x[i] / pk * 31000);
+        fprintf(stderr, "%-9s from breaks/%s.wav: %d bar%s\n", n, n, bars, bars > 1 ? "s" : ""); free(x); return o;
     }
-    for (i = 0, *slen = 0; i < 16; i++) {
+    for (i = 0; i < 16; i++) {
         snprintf(p, sizeof p, "breaks/%s/%02d.wav", n, i + 1);
-        if ((y[i] = rdwav(p, &L[i]))) { hit++; if (L[i] > *slen) *slen = L[i]; }
+        if ((y[i] = rdwav(p, &L[i]))) hit++;
+        if (L[i] > 22050) L[i] = 22050;                    /* a second at the most */
+        if (L[i] < 256) L[i] = 256;
+        L[i] = (L[i] + 3) & ~3; all += L[i];
     }
     if (!hit) return 0;
-    *slen = (*slen < 3500 ? 3500 : *slen > 8000 ? 8000 : *slen) & ~1; *bpm = 22050 * 30.0 / *slen;   /* 0.36 s at the most */
-    o = calloc(*slen * 16 + 4, 2);
+    for (i = 0, *tot = all, all = 0; i < 16; i++) { st[i] = all; all += L[i]; }
+    *bpm = 120;
+    o = calloc(*tot + 4, 2);
     for (i = 0; i < 16; i++) {
         if (!y[i]) continue;
-        for (pk = 1e-6, j = 0; j < L[i] && j < *slen; j++) if (fabs(y[i][j]) > pk) pk = fabs(y[i][j]);
-        for (j = 0; j < L[i] && j < *slen; j++) o[i * *slen + j] = (int16_t)lrint(y[i][j] / pk * 31000 * fmin(1, (*slen - j) / 100.0));
+        snprintf(p, sizeof p, "breaks/%s/%02d.wav", n, i + 1);
+        free(y[i]); y[i] = rdwav(p, &c); k = c < L[i] ? c : L[i];
+        for (pk = 1e-6, j = 0; j < k; j++) if (fabs(y[i][j]) > pk) pk = fabs(y[i][j]);
+        for (j = 0; j < k; j++) o[st[i] + j] = (int16_t)lrint(y[i][j] / pk * 31000 * fmin(1, (k - j) / 100.0));
         free(y[i]);
     }
     fprintf(stderr, "%-9s from breaks/%s/: %d one-shots\n", n, n, hit); return o;
@@ -202,10 +231,10 @@ static const int IDX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
 int main(int argc, char **argv)
 {
     FILE *f = fopen(argc > 1 ? argv[1] : "breaks_data.c", "w");
-    int b, i, j, r, SL[6], total = 0; double BP[6];
+    int b, i, j, r, SL[NB], ST[NB][16], total = 0; double BP[NB];
     if (!f) return 1;
     fprintf(f, "/* made by tools/mkbreaks.c. Do not edit. */\n#include \"breaks.h\"\n");
-    for (b = 0; b < 6; b++) {
+    for (b = 0; b < NB; b++) {
         const brk_t *q = &B[b];
         int slen = (int)(22050.0 * 30.0 / q->bpm) & ~1, tot = slen * 16;
         double six = slen / 22050.0 / 2, pk = 0, *c[4], *ap;
@@ -213,8 +242,9 @@ int main(int argc, char **argv)
         double lp[4] = {0}, h1 = 0, h2 = 0;
         int16_t *o = malloc(tot * 2 + 4);
         int pred = 0, idx = 0;
-        SL[b] = slen; BP[b] = q->bpm;
-        { int16_t *own = import(q->name, &SL[b], &BP[b]); if (own) { free(o); o = own; slen = SL[b]; tot = slen * 16; goto encode; } }
+        BP[b] = q->bpm;
+        for (i = 0; i < 16; i++) ST[b][i] = i * slen;
+        { int16_t *own = import(q->name, &tot, &BP[b], ST[b]); if (own) { free(o); o = own; goto encode; } }
         N = tot * 2;
         mix = calloc(N, 8); room = calloc(N, 8);
         for (r = 0; r < 8 && q->row[r].p; r++) {
@@ -264,15 +294,21 @@ int main(int argc, char **argv)
         }
         for (j = 0; j < 4; j++) free(c[j]);
         free(ap); free(mix); free(room);
+        if (b >= 5) {                                      /* the last three: a bar, or all eight would not fit */
+            tot /= 2;
+            for (i = 8; i < 16; i++) ST[b][i] = ST[b][i - 8];
+        }
 encode:
-        if (argc > 2) { wav(argv[2], q->name, o, tot); slices(argv[2], q->name, o, slen); }
-        total += tot / 2;
+        if (argc > 2) { wav(argv[2], q->name, o, tot); slices(argv[2], q->name, o, tot, ST[b]); }
+        SL[b] = tot; total += tot / 2 + 3 * (tot / 256 + 1);
         fprintf(f, "static const unsigned char D%d[%d] = {", b, tot / 2);
         {
-            int16_t P[16]; int X[16], byte = 0; double er = 0, sg = 0;
+            static int16_t P[4096]; static int X[4096]; int byte = 0, nb = (tot + 255) / 256;
+            if (nb > 1023) { fprintf(stderr, "%s: longer than 11 seconds\n", q->name); return 1; }
+             double er = 0, sg = 0;
             for (i = 0; i < tot; i++) {
                 int st, d, code = 0, v;
-                if (i % slen == 0) { P[i / slen] = (int16_t)pred; X[i / slen] = idx; }
+                if (i % 256 == 0) { P[i / 256] = (int16_t)pred; X[i / 256] = idx; }
                 st = STEP[idx]; d = o[i] - pred;
                 if (d < 0) { code = 8; d = -d; }
                 v = st >> 3;
@@ -285,19 +321,22 @@ encode:
                 er += (double)(o[i] - pred) * (o[i] - pred); sg += (double)o[i] * o[i];
                 if (i & 1) fprintf(f, "%s%d,", (i / 2) % 32 == 0 ? "\n" : "", byte | code << 4); else byte = code;
             }
-            fprintf(f, "};\nstatic const short P%d[16] = {", b);
-            for (i = 0; i < 16; i++) fprintf(f, "%d,", P[i]);
-            fprintf(f, "};\nstatic const unsigned char X%d[16] = {", b);
-            for (i = 0; i < 16; i++) fprintf(f, "%d,", X[i]);
+            fprintf(f, "};\nstatic const short P%d[%d] = {", b, nb);
+            for (i = 0; i < nb; i++) fprintf(f, "%d,", P[i]);
+            fprintf(f, "};\nstatic const unsigned char X%d[%d] = {", b, nb);
+            for (i = 0; i < nb; i++) fprintf(f, "%d,", X[i]);
+            fprintf(f, "};\nstatic const unsigned short S%d[16] = {", b);
+            for (i = 0; i < 16; i++) fprintf(f, "%d,", ST[b][i] / 4);
             fprintf(f, "};\n");
             fprintf(stderr, "%-9s %3.0f BPM  %5d bytes  coding S/N %.1f dB\n", q->name, BP[b], tot / 2, 10 * log10(sg / er));
         }
         free(o);
     }
     if (total > 400000) { fprintf(stderr, "the breaks take %d bytes; the FM-1 has room for about 400,000: use shorter loops\n", total); return 1; }
+    fprintf(stderr, "all the breaks: %d bytes\n", total);
     fprintf(f, "const break_t BREAKS[NBREAKS] = {\n");
-    for (b = 0; b < 6; b++)
-        fprintf(f, "    {\"%s\", %.1ff, %du, D%d, P%d, X%d},\n", B[b].name, BP[b], SL[b], b, b, b);
+    for (b = 0; b < NB; b++)
+        fprintf(f, "    {\"%s\", %.3ff, %d, S%d, D%d, P%d, X%d},\n", B[b].name, BP[b], SL[b], b, b, b, b);
     fprintf(f, "};\n");
     return fclose(f);
 }

@@ -41,6 +41,9 @@ void plat_midi_send(uint32_t p, uint32_t to) { (void)p; (void)to; sent++; }
 int plat_midi_rt(uint32_t p) { (void)p; rtn++; return 1; }
 int plat_store_load(uint32_t o, void *d, uint32_t max) { int32_t i; if (!stn[o] || stn[o] > (int32_t)max) return -1; for (i = 0; i < stn[o]; i++) ((uint8_t *)d)[i] = store[o][i]; return stn[o]; }
 int plat_store_save(uint32_t o, const void *s, uint32_t n) { uint32_t i; if (n > 3840u) return -1; for (i = 0; i < n; i++) store[o][i] = ((const uint8_t *)s)[i]; stn[o] = (int32_t)n; return 0; }
+static uint8_t sxo[128];
+static uint32_t sxn;
+int plat_sysex_send(const uint8_t *p, uint32_t n) { uint32_t i; for (i = 0; i < n && i < 128u; i++) sxo[i] = p[i]; sxn = i; return 0; }
 void touch_on(int on) { (void)on; }
 void touch_poll(void) {}
 uint32_t touch_keys(void) { return keys_; }
@@ -61,6 +64,10 @@ EX(btn) void w_btn(int b, int on) { btn_ = on ? btn_ | 1u << b : btn_ & ~(1u << 
 EX(key) void w_key(int k, int v) { if (v) { vel_[k] = (uint8_t)v; keys_ |= 1u << k; } else keys_ &= ~(1u << k); }
 EX(enc) void w_enc(int e, int d) { enc_[e] += d; }
 EX(midi) void w_midi(uint32_t p) { mi[miw++ & 255u] = p; }
+static uint8_t sxi[700];
+EX(sxin) uint8_t *w_sxin(void) { return sxi; }
+EX(sxout) uint8_t *w_sxout(void) { return sxo; }
+EX(sysex) int w_sysex(int n) { return app_sysex(sxi, (uint32_t)n); }
 EX(ledb) uint32_t w_ledb(void) { return ledb; }
 EX(ledk) uint32_t w_ledk(void) { return ledk; }
 EX(frame) uint32_t *w_frame(uint32_t ms)
