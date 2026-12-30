@@ -23,6 +23,7 @@ built by GitHub (below) and has to be tried on hardware before a release goes to
 
 The breaks are played in the manner of Amen, Funky Drummer, Think, Apache, Impeach the President and Hot Pants. They are
 **not samples of the records**: [`tools/mkbreaks.c`](tools/mkbreaks.c) synthesises every hit. The patterns are approximations.
+To use your own recordings, loops or single slices, put WAVs in [`breaks/`](breaks/README.md) and build.
 
 ## The panel
 
