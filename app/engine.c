@@ -1,6 +1,17 @@
 /* SPDX-License-Identifier: MPL-2.0
  * KAOS LOOPS: the sequencer, the drums, the break slicer, the four synths, the mixer and its effects. See engine.h. */
 #include "engine.h"
+/* HOT: what makes the sound runs from the FM-1's RAM, not through the flash's cache, which the screen's code uses too: how
+ * long a block takes then hardly depends on what else ran. Code in the flash calls it FAR. (unit.sh counts it.) */
+#ifdef __PI32V2__
+#include "plat.h"
+#define HOT PLAT_RAM_CODE __attribute__((noinline))
+#define FAR(f) PLAT_FAR(f)
+#else
+#define HOT
+#define FAR(f) (f)
+#endif
+#define INL static inline __attribute__((always_inline))
 
 eng_t eng ENG_POOL;
 usr_t usr ENG_POOL;
@@ -8,9 +19,9 @@ volatile uint8_t usr_busy;
 
 /* ---------------------------------------------------------------- maths --- */
 typedef union { float f; uint32_t u; int32_t i; } fb_t;
-static inline float absf(float x) { fb_t b; b.f = x; b.u &= 0x7FFFFFFFu; return b.f; }
-static inline float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
-static float ex2(float x)                /* 2^x, within 0.01 % */
+INL float absf(float x) { fb_t b; b.f = x; b.u &= 0x7FFFFFFFu; return b.f; }
+INL float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
+INL float ex2(float x)                   /* 2^x, within 0.01 % */
 {
     fb_t b;
     int32_t n;
@@ -22,18 +33,18 @@ static float ex2(float x)                /* 2^x, within 0.01 % */
     b.i += n * (1 << 23);
     return b.f;
 }
-static inline float sinp(float p)        /* sin(2 pi p), p in 0..1 */
+INL float sinp(float p)        /* sin(2 pi p), p in 0..1 */
 {
     float x = 2.0f * p - 1.0f, y = 4.0f * x * (1.0f - absf(x));
     return -(0.225f * (y * absf(y) - y) + y);
 }
-static inline float tang(float x) { float q = x * x; return x * (15.0f - q) / (15.0f - 6.0f * q); }
-static inline float soft(float x)        /* cheap: a cubic knee, flat from 1.5 on */
+INL float tang(float x) { float q = x * x; return x * (15.0f - q) / (15.0f - 6.0f * q); }
+INL float soft(float x)        /* cheap: a cubic knee, flat from 1.5 on */
 {
     x = clampf(x, -1.5f, 1.5f);
     return x - 0.1481481f * x * x * x;
 }
-static inline float tanhq(float x)       /* a rational tanh, for the 303 */
+INL float tanhq(float x)       /* a rational tanh, for the 303 */
 {
     float q;
     x = clampf(x, -3.0f, 3.0f);
@@ -41,15 +52,15 @@ static inline float tanhq(float x)       /* a rational tanh, for the 303 */
     return x * (27.0f + q) / (27.0f + 9.0f * q);
 }
 static uint32_t rs = 0x9E3779B9u;
-static inline float noise(void)
+INL float noise(void)
 {
     rs = rs * 1664525u + 1013904223u;
     return (float)(int32_t)rs * 4.656613e-10f;
 }
-static inline float hz(float note) { return 440.0f * ex2((note - 69.0f) * 0.08333333f); }
-static inline float coefms(float ms) { return 1.0f - ex2(-1.442695f * CK * 1000.0f / (SRATE * (ms < 0.05f ? 0.05f : ms))); }   /* a control step's share of a time constant */
-static inline float wrap(float p) { return p >= 1.0f ? p - 1.0f : p; }
-static inline float blep(float t, float dt)
+INL float hz(float note) { return 440.0f * ex2((note - 69.0f) * 0.08333333f); }
+INL float coefms(float ms) { return 1.0f - ex2(-1.442695f * CK * 1000.0f / (SRATE * (ms < 0.05f ? 0.05f : ms))); }   /* a control step's share of a time constant */
+INL float wrap(float p) { return p >= 1.0f ? p - 1.0f : p; }
+INL float blep(float t, float dt)
 {
     if (t < dt) {
         t /= dt;
@@ -61,8 +72,8 @@ static inline float blep(float t, float dt)
     }
     return 0.0f;
 }
-static inline float saw(float p, float dt) { return 2.0f * p - 1.0f - blep(p, dt); }
-static inline float pulse(float p, float dt, float w)
+INL float saw(float p, float dt) { return 2.0f * p - 1.0f - blep(p, dt); }
+INL float pulse(float p, float dt, float w)
 {
     float q = p + 1.0f - w;
     if (q >= 1.0f)
@@ -256,7 +267,8 @@ static const int16_t ST[89] = {7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 
     1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845,
     8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
 static const int8_t IX[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
-int32_t eng_bk_n(int b) { return b < NBREAKS ? BREAKS[b].n : usr.u[b - NBREAKS].n; }
+INL int32_t bk_n(int b) { return b < NBREAKS ? BREAKS[b].n : usr.u[b - NBREAKS].n; }
+int32_t eng_bk_n(int b) { return bk_n(b); }
 static const char *const UNAME[NUSR] = {"USER 1", "USER 2", "USER 3", "USER 4"};
 const char *eng_bk_name(int b) { return b < NBREAKS ? BREAKS[b].name : usr.u[b - NBREAKS].n ? usr.u[b - NBREAKS].name : UNAME[b - NBREAKS]; }
 int eng_bk_beats(int b)
@@ -273,9 +285,9 @@ int eng_bk_beats(int b)
         ;
     return (int)n;
 }
-void eng_block(int b, int k, int16_t *o)
+HOT void eng_block(int b, int k, int16_t *o)
 {
-    int32_t i, n = eng_bk_n(b) - k * BKB, pred, idx, c, st, d;
+    int32_t i, n = bk_n(b) - k * BKB, pred, idx, c, st, d;
     const uint8_t *p;
     if (k < 0 || n <= 0) {
         for (i = 0; i < BKB; i++)
@@ -312,7 +324,7 @@ void eng_block(int b, int k, int16_t *o)
     for (; i < BKB; i++)
         o[i] = 0;
 }
-static inline float bk_at(int32_t i)     /* the break's sample i */
+INL float bk_at(int32_t i)     /* the break's sample i */
 {
     int32_t k = i >> 8, t = k & 1, tag = k | bk.br << 16;
     if (bkn[t] != tag) {
@@ -321,10 +333,10 @@ static inline float bk_at(int32_t i)     /* the break's sample i */
     }
     return (float)bkc[t][i & (BKB - 1)];
 }
-static void bk_go(int sl)                /* the playhead to the start of a slice */
+static HOT void bk_go(int sl)                /* the playhead to the start of a slice */
 {
     const slice_t *q = &eng.s.sl[bk.br][sl];
-    int32_t n = eng_bk_n(bk.br), skip;
+    int32_t n = bk_n(bk.br), skip;
     if (sl < 16)                         /* fewer slices than keys: they come again */
         q = &eng.s.sl[bk.br][sl % (eng.s.ns[bk.br] ? eng.s.ns[bk.br] : 16)];
     bk.sl = (uint8_t)sl;
@@ -363,7 +375,7 @@ static void bk_on(int note, float vel, int32_t off)
     }
     if (!bk.on)
         bk.last = 0.0f;
-    bk_go(sl);
+    FAR(bk_go)(sl);
     {   /* the tempo between the whole loop's points: they hold a whole number of beats */
         const slice_t *w = &eng.s.sl[bk.br][16];
         bk.bpm = (float)eng_bk_beats(bk.br) * 60.0f * 22050.0f / ((float)(w->en - w->st) * 4.0f);
@@ -832,7 +844,7 @@ static void sequencer(void)
 }
 
 /* ---------------------------------------------------------------- drums --- */
-static void r_kick(float *o)
+INL void r_kick(float *o)
 {
     float f = 46.0f * ex2(PAR(0, 0) * 1.6f - 0.8f + dr[0].d * 0.0833f), sw = PAR(0, 2), dec = coefms(40.0f + 700.0f * PAR(0, 1) * PAR(0, 1)),
           cl = PAR(0, 3), g = 1.0f + 9.0f * PAR(0, 4) * PAR(0, 4), tone = 0.08f + 0.9f * PAR(0, 5), sub = PAR(0, 6), e0 = dr[0].e, de,
@@ -857,14 +869,14 @@ static void r_kick(float *o)
         e0 += de;
     }
 }
-static inline float svf_bp(float x, float *a, float *b, float g, float d, float r)   /* a band-pass: g, 1/(1+g(g+r)) */
+INL float svf_bp(float x, float *a, float *b, float g, float d, float r)   /* a band-pass: g, 1/(1+g(g+r)) */
 {
     float h = (x - (r + g) * *a - *b) * d, bp = g * h + *a;
     *a = g * h + bp;
     *b = g * bp + (g * bp + *b);
     return bp;
 }
-static void r_snare(float *o)
+INL void r_snare(float *o)
 {
     float f = 178.0f * ex2(PAR(1, 0) * 1.6f - 0.8f + dr[1].d * 0.0833f), dt = coefms(28.0f + 170.0f * PAR(1, 1)), dn = coefms(30.0f + 330.0f * PAR(1, 1) * PAR(1, 1)),
           body = PAR(1, 2), w = PAR(1, 3), sn = PAR(1, 4), g = tang(3.1416f * (1500.0f + 6000.0f * PAR(1, 5)) / SRATE), r = 1.1f,
@@ -885,7 +897,7 @@ static void r_snare(float *o)
         o[i] = soft(s * dv * dr[1].vel) * 0.85f;
     }
 }
-static void r_clap(float *o)
+INL void r_clap(float *o)
 {
     float g = tang(3.1416f * (700.0f + 1500.0f * PAR(2, 0) + 14.0f * dr[2].d) / SRATE), r = 0.9f - 0.4f * PAR(2, 4), d = 1.0f / (1.0f + g * (g + r)),
           gap = 0.006f + 0.012f * PAR(2, 2), t = (float)dr[2].t / SRATE, e = 0.0f, dv = 1.0f + 5.0f * PAR(2, 6), hi = PAR(2, 4) * 0.4f;
@@ -908,7 +920,7 @@ static void r_clap(float *o)
     }
     dr[2].t += CK;
 }
-static void r_hat(float *o)
+INL void r_hat(float *o)
 {
     static const float R[6] = {1.0f, 1.342f, 1.7f, 2.03f, 2.45f, 3.19f};
     float f = 320.0f * ex2(PAR(3, 0) * 2.0f - 1.0f + dr[3].d * 0.0833f) / SRATE, m = PAR(3, 3), dec, g = tang(3.1416f * (4000.0f + 7500.0f * PAR(3, 4)) / SRATE),
@@ -934,7 +946,7 @@ static void r_hat(float *o)
 }
 
 /* ---------------------------------------------------------------- break --- */
-static void bk_step(void)                /* the playhead one sample on, by the slice's loop */
+INL void bk_step(void)                /* the playhead one sample on, by the slice's loop */
 {
     bk.el++;
     bk.pos += bk.dir;
@@ -963,10 +975,10 @@ static void bk_step(void)                /* the playhead one sample on, by the s
         }
         break;
     case SM_THRU:
-        if (bk.pos >= eng_bk_n(bk.br))
+        if (bk.pos >= bk_n(bk.br))
             bk.pos = 0;
         if (bk.pos < 0)
-            bk.pos = eng_bk_n(bk.br) - 1;
+            bk.pos = bk_n(bk.br) - 1;
         break;
     default:
         if (bk.pos >= bk.b || bk.pos < bk.a) {
@@ -976,11 +988,11 @@ static void bk_step(void)                /* the playhead one sample on, by the s
         break;
     }
 }
-static void r_break(float *o)
+INL void r_break(float *o)
 {
     const uint8_t *q = ep[C_BREAK];
     float ratio, g, r, d, hc, dv = 1.0f + 6.0f * PAR(4, 6) * PAR(4, 6), cr = PAR(4, 5), shr, mk, pn, gt = PAR(4, 2), fi, fo, sv;
-    int32_t last = eng_bk_n(bk.br) - 1;
+    int32_t last = bk_n(bk.br) - 1;
     int i;
     if (usr_busy) {
         bk.on = 0;
@@ -1185,7 +1197,7 @@ int eng_slice_auto(int b, int sens)
         float x;
         if ((a + i) >> 8 != k) {
             k = (a + i) >> 8;
-            eng_block(b, k, t);
+            FAR(eng_block)(b, k, t);
         }
         x = (float)t[(a + i) & (BKB - 1)] * 3.0517578e-5f;
         if (!i)
@@ -1295,7 +1307,7 @@ void eng_slice_norm(int b)
         for (i = q->st * 4; i < q->en * 4; i++) {
             if (i >> 8 != k) {
                 k = i >> 8;
-                eng_block(b, k, t);
+                FAR(eng_block)(b, k, t);
             }
             v = t[i & (BKB - 1)];
             v = v < 0 ? -v : v;
@@ -1360,7 +1372,7 @@ void eng_fix(void)
  *   x1' = w(u - 2 x1 + x2)   x2' = w(x1 - 2 x2 + x3)   x3' = w(x2 - 2 x3 + x4)   x4' = w(x3 - x4)
  * which oscillates at a feedback of 18.4, at 1.195 w. */
 typedef struct { float g, a1, a2, a3, a4, d1, d2, d3, d4, A; } dio_t;
-static inline void dio_set(dio_t *c, float g)
+INL void dio_set(dio_t *c, float g)
 {
     c->g = g;
     c->d4 = 1.0f / (1.0f + g);
@@ -1373,7 +1385,7 @@ static inline void dio_set(dio_t *c, float g)
     c->a1 = g * c->d1;
     c->A = c->a1 * c->a2 * c->a3 * c->a4;
 }
-static inline float dio_run(const dio_t *c, float in, float k)
+INL float dio_run(const dio_t *c, float in, float k)
 {
     float b4 = t3.s4 * c->d4, b3 = (t3.s3 + c->g * b4) * c->d3, b2 = (t3.s2 + c->g * b3) * c->d2, b1 = (t3.s1 + c->g * b2) * c->d1,
           B = ((b1 * c->a2 + b2) * c->a3 + b3) * c->a4 + b4, y, u, x1, x2, x3, x4;
@@ -1391,7 +1403,7 @@ static inline float dio_run(const dio_t *c, float in, float k)
     t3.fbh += 0.0055f * (x4 - t3.fbh);       /* about 80 Hz */
     return x4;
 }
-static void r_303(float *o)
+INL void r_303(float *o)
 {
     const int C = C_303;
     float acc = PAR(C, 1), cut = PAR(C, 3), res = PAR(C, 4), em = PAR(C, 5), fc, k, inc, a0, a1, da, atk, wv = PAR(C, 14), sub = PAR(C, 13),
@@ -1471,7 +1483,7 @@ static void r_303(float *o)
 }
 
 /* ------------------------------------------------------ 202, Juno, OB-X --- */
-static float env_run(voice_t *v, float a, float d, float s, float r)   /* one ADSR: the amplifier's and the filter's */
+static HOT float env_run(voice_t *v, float a, float d, float s, float r)   /* one ADSR: the amplifier's and the filter's */
 {
     if (v->gate) {
         if (v->att) {
@@ -1491,7 +1503,7 @@ static float env_run(voice_t *v, float a, float d, float s, float r)   /* one AD
     return v->e;
 }
 typedef struct { float g, G, G4, k, c; } lad_t;
-static inline void lad_set(lad_t *l, float fc, float res)
+INL void lad_set(lad_t *l, float fc, float res)
 {
     l->g = tang(3.14159f * clampf(fc, 25.0f, 15500.0f) / SRATE);
     l->G = l->g / (1.0f + l->g);
@@ -1499,7 +1511,7 @@ static inline void lad_set(lad_t *l, float fc, float res)
     l->k = res * 4.15f;
     l->c = 1.0f / (1.0f + l->k * l->G4);
 }
-static inline float lad(const lad_t *l, float *z, float x)   /* four OTA stages (IR3109, IR3R05), the first one saturating */
+INL float lad(const lad_t *l, float *z, float x)   /* four OTA stages (IR3109, IR3R05), the first one saturating */
 {
     float G = l->G, h = 1.0f - G, S = h * (z[3] + G * (z[2] + G * (z[1] + G * z[0]))), u, v, y;
     u = soft((x * (1.0f + 0.5f * l->k * 0.6f) - l->k * S) * l->c);
@@ -1517,7 +1529,7 @@ static float lfo_run(int i, float rate)
     return 4.0f * absf(t - 0.5f) - 1.0f;     /* a triangle */
 }
 
-static void r_202(float *o)
+INL void r_202(float *o)
 {
     const int C = C_202;
     voice_t *v = &v202;
@@ -1559,7 +1571,7 @@ static void r_202(float *o)
 static float cho[CHN];
 static uint32_t chw;
 static float chl, jhp;
-static void r_juno(float *ol, float *or_)    /* the Alpha Juno: a DCO whose saw is pulse-width modulated too, sub, noise, HPF, IR3R05, the chorus */
+INL void r_juno(float *ol, float *or_)    /* the Alpha Juno: a DCO whose saw is pulse-width modulated too, sub, noise, HPF, IR3R05, the chorus */
 {
     const int C = C_JUNO;
     float l = lfo_run(1, PAR(C, 14)), sum[CK], sw = PAR(C, 7), pu = PAR(C, 8), sb = PAR(C, 9), nz = PAR(C, 10), hpc = 0.002f + 0.09f * PAR(C, 17) * PAR(C, 17),
@@ -1638,7 +1650,7 @@ static void r_juno(float *ol, float *or_)    /* the Alpha Juno: a DCO whose saw 
     }
 }
 
-static void r_obx(float *ol, float *or_)     /* the OB-X: two VCOs a voice, cross modulation, the two-pole filter, the voices spread and none quite in tune */
+INL void r_obx(float *ol, float *or_)     /* the OB-X: two VCOs a voice, cross modulation, the two-pole filter, the voices spread and none quite in tune */
 {
     const int C = C_OBX;
     static const float DT[NPOLY] = {-0.045f, 0.03f, 0.06f, -0.02f}, PN[NPOLY] = {-0.8f, 0.7f, -0.35f, 0.4f};
@@ -1714,9 +1726,9 @@ static uint32_t bstart;
 static uint8_t bmode;
 static int32_t bpos;
 
-static inline int16_t s16(float x) { x *= 16000.0f; return (int16_t)(x > 32767.0f ? 32767.0f : x < -32768.0f ? -32768.0f : x); }
+INL int16_t s16(float x) { x *= 16000.0f; return (int16_t)(x > 32767.0f ? 32767.0f : x < -32768.0f ? -32768.0f : x); }
 
-static void half_fx(float dl, float dr_, float rin)   /* the delay and the room, one of their samples (22,050 Hz) */
+INL void half_fx(float dl, float dr_, float rin)   /* the delay and the room, one of their samples (22,050 Hz) */
 {
     float fb = FXP(X_DFB) * 0.97f, tc = 0.12f + 0.85f * FXP(X_DTONE), sp = FXP(X_SPREAD), l, r, w = 0.0f, y[4], g, dm = 0.75f - 0.6f * FXP(X_RTONE), x;
     static const int L[4] = {R0, R1, R2, R3}, O[4] = {0, R0, R0 + R1, R0 + R1 + R2};
@@ -1759,12 +1771,11 @@ static void half_fx(float dl, float dr_, float rin)   /* the delay and the room,
     rnl[1] = (y[1] - y[3]) * 0.5f;
 }
 
-void eng_process(float *L, float *R)
+static HOT void sound(float *L, float *R)
 {
     static float bus[NCH][CK], js[CK], os[CK], ml[CK], mr[CK];   /* (static: the interrupt's stack is small) */
     float pump = FXP(X_PUMP), dtgt;
     int c, i, md;
-    sequencer();
     for (c = 0; c < NCH; c++) {
         const uint8_t *k = eng.s.par[c];
         for (i = 0; i < NP; i++)
@@ -1977,6 +1988,12 @@ void eng_process(float *L, float *R)
         }
         eng.lev = pk > lv ? pk : lv * 0.996f;
     }
+}
+
+void eng_process(float *L, float *R)
+{
+    sequencer();
+    FAR(sound)(L, R);
 }
 
 /* ----------------------------------------------------------------- song --- */

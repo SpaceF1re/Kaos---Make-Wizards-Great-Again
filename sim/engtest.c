@@ -7,6 +7,14 @@
 #include <time.h>
 #include "engine.h"
 static int bad;
+#ifdef VM                                /* on the FM-1's machine code (unit.sh): fewer rounds, and the load */
+void vm_load(const char *name); void vm_end(void);
+#define VMLOAD(n) vm_load(n)
+#else
+#define VMLOAD(n) (void)0
+#define vm_end() (void)0
+#define VM 1
+#endif
 static float pkv; static double rmsv;
 static void run(const char *name, double sec)
 {
@@ -36,8 +44,14 @@ int main(int c, char **v)
     int i, j, k; char n[40];
     OUT = c > 1 ? v[1] : 0;
     eng_init();
+#if VM > 1
+    if (getenv("LOADS")) {                                     /* only the patterns and the song, for the load */
+        for (i = 0; i < 6; i++) { eng.s.pat = i; eng.want_play = 1; sprintf(n, "pattern%d", i + 1); VMLOAD(0); run(0, 3.5); VMLOAD(n); eng.want_play = 0; run(0, .5); }
+        eng_demo(); eng_panic(); eng.s.songmode = 1; eng.want_play = 1; VMLOAD(0); run(0, 42); VMLOAD("song"); return 0;
+    }
+#endif
     run(0, 1); CHECK(pkv < 1e-6f);                               /* silent until played */
-    for (i = 0; i < 6; i++) { eng.s.pat = i; eng.want_play = 1; sprintf(n, "pattern%d", i + 1); run(n, 7.01); CHECK(rmsv > .03); eng.want_play = 0; run(0, 5); run(0, 1); CHECK(pkv < .02); }
+    for (i = 0; i < 6; i++) { eng.s.pat = i; eng.want_play = 1; sprintf(n, "pattern%d", i + 1); VMLOAD(0); run(n, 7.01); VMLOAD(n); CHECK(rmsv > .03); eng.want_play = 0; run(0, 5); run(0, 1); CHECK(pkv < .02); }
     for (i = 0; i < NCH; i++)                                 /* each preset of each channel makes a sound and ends */
         for (j = 0; j < eng_npreset(i); j++) {
             eng_preset(i, j); eng_panic(); eng_note(i, i == C_BREAK ? 36 : i == C_303 || i == C_202 ? 40 : 60, 120);
@@ -106,7 +120,7 @@ int main(int c, char **v)
     }
     eng_demo(); eng_panic();
     srand(1);                                                 /* every knob anywhere, for minutes: nothing blows up */
-    for (i = 0; i < 4000; i++) {
+    for (i = 0; i < 4000 / VM; i++) {
         for (j = 0; j < 6; j++) { eng.s.par[rand() % NCH][rand() % NP] = rand() % 3 ? rand() & 127 : rand() & 1 ? 127 : 0; eng.s.fx[rand() % NFX] = rand() & 127; }
         eng.s.bpm = 40 + rand() % 201; eng.s.swing = rand() % 101; eng.s.pat = rand() % 6; eng_note(rand() % NCH, 24 + rand() % 80, rand() & 127);
         eng.s.cs[rand() % NCH][rand() % NCS] = rand(); { slice_t *q = &eng.s.sl[rand() % NBREAKS][rand() % NSL]; int b = (int)(q - eng.s.sl[0]) / NSL, n4 = BREAKS[b].n / 4; q->st = rand() % n4; q->en = rand() % (n4 + 1); q->lp = rand() % n4; q->flag = rand() & 7; q->fade = rand(); q->pit = rand() % 49 - 24; q->vol = rand() & 127; }
@@ -115,8 +129,9 @@ int main(int c, char **v)
     }
     printf("random knobs: no bad samples\n");
     eng_demo(); eng_panic(); eng.s.pat = 4; eng.want_play = 1;
-    { clock_t t = clock(); run(0, 60); printf("60 s of the fullest pattern: %.2f s here\n", (double)(clock() - t) / CLOCKS_PER_SEC); }
-    if (c > 1) { eng_panic(); eng_demo(); eng.s.songmode = 1; eng.want_play = 1; run("song", 42); }
+    { clock_t t = clock(); run(0, 60. / VM); printf("the fullest pattern: %.2f s here\n", (double)(clock() - t) / CLOCKS_PER_SEC); }
+    if (c > 1 || VM > 1) { eng_panic(); eng_demo(); eng.s.songmode = 1; eng.want_play = 1; VMLOAD(0); run("song", 42); VMLOAD("song"); }
+    vm_end();
     printf(bad ? "%d FAILED\n" : "all checks passed\n", bad);
     return bad != 0;
 }

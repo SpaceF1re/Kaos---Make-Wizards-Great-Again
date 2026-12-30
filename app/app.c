@@ -1951,7 +1951,7 @@ static void wave_peaks(void)
         for (i = s0; i < s1 || i == s0; i++) {
             if (i >> 8 != k) {
                 k = i >> 8;
-                eng_block((int)brk(), k, t);
+                PLAT_FAR(eng_block)((int)brk(), k, t);
             }
             j = t[i & (BKB - 1)];
             lo = j < lo ? j : lo;
