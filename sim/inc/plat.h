@@ -16,7 +16,6 @@ void plat_leds(uint32_t b, uint32_t k);
 void plat_glow(int on);
 int plat_midi_in(uint32_t *pkt, int *port);
 void plat_midi_send(uint32_t pkt, uint32_t to);
-int plat_midi_rt(uint32_t pkt);
 int plat_store_load(uint32_t o, void *d, uint32_t max);
 int plat_store_save(uint32_t o, const void *s, uint32_t n);
 int plat_sysex_send(const uint8_t *p, uint32_t n);

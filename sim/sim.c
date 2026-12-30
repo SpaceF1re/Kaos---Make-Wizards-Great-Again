@@ -37,8 +37,7 @@ int32_t plat_enc(int e) { int32_t d = enc_[e]; enc_[e] = 0; return d; }
 void plat_leds(uint32_t b, uint32_t k) { ledb = b; ledk = k; }
 void plat_glow(int on) { (void)on; }
 int plat_midi_in(uint32_t *p, int *port) { if (mir == miw) return 0; *p = mi[mir++ & 255u]; if (port) *port = 0; return 1; }
-void plat_midi_send(uint32_t p, uint32_t to) { (void)p; (void)to; sent++; }
-int plat_midi_rt(uint32_t p) { (void)p; rtn++; return 1; }
+void plat_midi_send(uint32_t p, uint32_t to) { (void)to; if ((p &15u) == 15u) rtn++; else sent++; }
 int plat_store_load(uint32_t o, void *d, uint32_t max) { int32_t i; if (!stn[o] || stn[o] > (int32_t)max) return -1; for (i = 0; i < stn[o]; i++) ((uint8_t *)d)[i] = store[o][i]; return stn[o]; }
 int plat_store_save(uint32_t o, const void *s, uint32_t n) { uint32_t i; if (n > 3840u) return -1; for (i = 0; i < n; i++) store[o][i] = ((const uint8_t *)s)[i]; stn[o] = (int32_t)n; return 0; }
 static uint8_t sxo[128];
@@ -48,7 +47,7 @@ void touch_on(int on) { (void)on; }
 void touch_poll(void) {}
 uint32_t touch_keys(void) { return keys_; }
 uint8_t touch_vel(uint32_t k) { return vel_[k]; }
-#include "../firmware/app.c"
+#include "../app/app.c"
 #ifdef WEB
 #define EX(n) __attribute__((export_name(#n)))
 void *memcpy(void *d, const void *s, __SIZE_TYPE__ n) { uint8_t *a = d; const uint8_t *b = s; while (n--) *a++ = *b++; return d; }

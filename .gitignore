@@ -1,4 +1,4 @@
 build/
-firmware/build/
-firmware/breaks_data.c
+app/build/
+app/breaks_data.c
 fm1-base/

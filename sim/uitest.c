@@ -19,14 +19,15 @@ static void hold(int b, int on) { btn_ = on ? btn_ | 1u << b : btn_ & ~(1u << b)
 static void key(int k, int v) { vel_[k] = (uint8_t)v; if (v) keys_ |= 1u << k; else keys_ &= ~(1u << k); go(20); }
 static void tap(int k) { key(k, 100); key(k, 0); }
 static void turn(int e, int d) { enc_[e] += d; go(20); }
-static void shot(const char *n)
+static void shot0(const char *n)          /* the screen as it is */
 {
     char p[300]; FILE *f; int i;
-    go(80); if (!dir) return;
+    if (!dir) return;
     snprintf(p, 300, "%s/%s.ppm", dir, n); f = fopen(p, "wb"); fprintf(f, "P6 240 240 255\n");
     for (i = 0; i < 240 * 240; i++) { int c = fb[i]; fputc((c >> 11) * 255 / 31, f); fputc((c >> 5 & 63) * 255 / 63, f); fputc((c & 31) * 255 / 31, f); }
     fclose(f);
 }
+static void shot(const char *n) { go(80); shot0(n); }
 static void ui2(void)                    /* the sample's page, the graph, the 303's programmer, the settings, undo, a sample sent */
 {
     static const uint8_t W[16] = PLAT_WHITE_KEYS, B[11] = PLAT_BLACK_KEYS; int i, k, n; slice_t *z; uint8_t f[660];
@@ -67,6 +68,7 @@ int main(int c, char **v)
 {
     static const uint8_t W[16] = PLAT_WHITE_KEYS, B[11] = PLAT_BLACK_KEYS; int i;
     dir = c > 1 ? v[1] : 0;
+    app_splash(); shot0("splash");
     app_init(); app_ui_init(); go(1500); shot("rack");
     CHECK(peak < 50);
     CHECK(eng.p[0].s[C_KICK][1].note == 0); tap(W[1]); CHECK(eng.p[0].s[C_KICK][1].note == 60); tap(W[1]); CHECK(eng.p[0].s[C_KICK][1].note == 0);

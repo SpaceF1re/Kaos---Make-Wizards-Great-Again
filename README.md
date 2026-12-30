@@ -3,12 +3,22 @@
 A pattern groovebox for the M-VAVE FM-1, built the way the classic PC loop makers work: a channel rack of sixteen steps,
 a piano roll, a graph of every step, patterns, a playlist, a mixer and a sample editor that finds the hits and cuts them.
 
-![The channel rack](docs/card.png) ![The sample editor](docs/wave.png) ![The 303](docs/sound303.png) ![The 303's programmer](docs/prog303.png)
+![KAOS LOOPS: the title, the channel rack, the 303, the sample editor, the playlist, the step graph and the 303's programmer](docs/banner.png)
 
-**Status: beta, not yet run on an FM-1.** The code is tested in a simulator and in the browser. The device package is
-built by GitHub (below) and has to be tried on hardware before a release goes to The Firmware Hub.
+**Status: beta, not yet run on an FM-1.** It is built with the FM-1's own compiler, and tested in a simulator, in the browser and,
+for installing and leaving it, on a simulated flash chip against M-VAVE's V15 and four other firmwares.
 
 **Play it now:** open [docs/play/index.html](docs/play/index.html) in a browser. It is one file and runs the firmware's own code.
+The controls on one page: [docs/cheatsheet.html](docs/cheatsheet.html).
+
+## Install
+
+1. Save what you need from the firmware you have. [M-Flasher](https://github.com/jvitkauskas/m-flasher) can keep a copy of the whole flash.
+2. Install `kaosloops-X.Y.fwsc` from the releases with M-Flasher or The Firmware Hub.
+3. To leave, install any other firmware the same way, M-VAVE's V15 included. If it does not start, hold OCT- while switching on.
+
+This firmware does not read other firmwares' projects. Its own songs and samples stay in the flash when you leave, in places of their
+own, until another firmware writes there.
 
 ## The nine channels
 
@@ -89,16 +99,10 @@ screen order, CC 7 volume, 10 pan, 91 room, 93 delay. It sends clock, and follow
 
 ## Build and release
 
-`./test.sh` runs the tests, `./web.sh` builds the browser version, `./build.sh` the FM-1 package.
+`./test.sh` runs the tests, `./web.sh` builds the browser version, `./build.sh` the FM-1 package, `./unit.sh` the tests on the package itself.
 
-1. Merge to the default branch. In **Actions**, run **release** by hand and download `packages`: a test build.
-2. Install the `.fwsc` with [M-Flasher](https://github.com/jvitkauskas/m-flasher), which saves the FM-1's whole flash first. The Hub
-   wants it installed from official V15 and from another firmware, and another firmware installed over it afterwards.
-3. Tag it: `git tag v0.1 && git push origin v0.1`. GitHub builds, signs and publishes the release.
-4. Fill in <https://thefirmwarehub.com/submit/>, then add the `verify` code from its mail to `fmhub.json`.
-
-Installing any custom firmware is at your own risk. The way back is on the Hub: hold OCT- while switching on.
-Save anything you need first: this firmware does not read other firmwares' projects.
+A tag makes a release: `git tag v0.1 && git push origin v0.1`. GitHub builds, signs and publishes it, and The Firmware Hub picks it up.
+**Actions > release > Run workflow** makes the same package without a release.
 
 ## Licence and credits
 

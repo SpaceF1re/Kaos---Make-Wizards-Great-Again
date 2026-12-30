@@ -3,16 +3,16 @@
 Eight are built into the firmware: `AMEN`, `FUNKY`, `THINK`, `APACHE`, `IMPEACH`, `HOTPANTS`, `SYNTHSUB`, `HIHACHE`.
 Each is a WAV here and a `.cut` file: the tempo, then where the sixteen slices start, in seconds.
 
-| | Bars | BPM |
-|---|---|---|
-| AMEN | 4 | 142.7 |
-| FUNKY | 2 | 97.6 |
-| THINK | 1 | 111.4 |
-| APACHE | 2 | 116.1 |
-| IMPEACH | 1 | 96.9 |
-| HOTPANTS | 1 | 121.2 |
-| SYNTHSUB | 2 | 93.8 |
-| HIHACHE | 2 | 104.9 |
+| | Record, as the files were labelled | Bars | BPM |
+|---|---|---|---|
+| AMEN | The Winstons, Amen Brother | 4 | 142.7 |
+| FUNKY | James Brown, Funky Drummer | 2 | 97.6 |
+| THINK | Lyn Collins, Think (About It) | 1 | 111.4 |
+| APACHE | Incredible Bongo Band, Apache | 2 | 116.1 |
+| IMPEACH | The Honey Drippers, Impeach the President | 1 | 96.9 |
+| HOTPANTS | 20th Century Steel Band, Hot Pants | 1 | 121.2 |
+| SYNTHSUB | Melvin Bliss, Synthetic Substitution | 2 | 93.8 |
+| HIHACHE | Lafayette Afro Rock Band, Hihache | 2 | 104.9 |
 
 The slices are eighth notes: 16 for two bars, 8 for one. AMEN has four bars: its slices are the first two, and the whole loop plays
 all four. FIND and GRID in the sample editor cut them other ways, up to 16 slices.
@@ -35,4 +35,4 @@ To load a sample without building, use the loader under the browser version (`do
 
 ## Rights
 
-These are cuts from commercial records. The MPL-2.0 licence of the code does not cover them. Whoever publishes a build answers for their use.
+These are cuts from commercial records and are not cleared; the rights are with their owners. The MPL-2.0 licence of the code does not cover them. Whoever publishes a build answers for their use.

@@ -3,7 +3,7 @@
  * place. Otherwise no recording is used: every drum hit below is synthesised, and the
  * patterns are played by this program in the manner of six well-known breaks. Output: a C source with the audio as
  * 4-bit IMA ADPCM, 22,050 Hz, 16 slices (eighth notes) a break, each slice with its own decoder state.
- *   cc -O2 -o mkbreaks tools/mkbreaks.c -lm && ./mkbreaks firmware/breaks_data.c [wav-dir]        */
+ *   cc -O2 -o mkbreaks tools/mkbreaks.c -lm && ./mkbreaks app/breaks_data.c [wav-dir]        */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>

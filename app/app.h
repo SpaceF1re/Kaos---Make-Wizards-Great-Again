@@ -11,6 +11,7 @@
 #define APP_TOUCH                        /* velocity from the keys */
 #define APP_OVERLOAD                     /* the render took too long: fewer voices */
 
+#define APP_SPLASH                       /* the title at the start: app_splash */
 #define APP_SYSEX                        /* samples from a computer: app_sysex */
 
 /* the song (sounds, mixer, effects, playlist, slices), the panel's calibration (the platform's), the patterns two to an
@@ -29,4 +30,5 @@ void app_frame(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
 void app_overload(void);
+void app_splash(void);
 int app_sysex(const uint8_t *p, uint32_t n);

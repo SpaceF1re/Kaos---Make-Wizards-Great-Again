@@ -74,8 +74,10 @@ static void nname(int32_t n, char *b)
 #define K_ORANGE RGB(255, 140, 20)
 #define K_GREEN RGB(130, 230, 70)
 #define K_RED RGB(240, 70, 60)
-static const uint16_t CC[NCH] = {RGB(255, 120, 40), RGB(255, 180, 50), RGB(250, 220, 90), RGB(170, 220, 90), RGB(80, 210, 150),
-                                 RGB(210, 230, 40), RGB(90, 180, 255), RGB(170, 140, 255), RGB(255, 120, 190)};
+/* the channels, orange to pink: equal steps of hue as the eye has them (OKLCH, 40 degrees each) */
+static const uint16_t CC[NCH] = {RGB(255, 132, 94), RGB(248, 173, 6), RGB(191, 214, 13), RGB(2, 208, 127),
+                                 RGB(1, 195, 197), RGB(26, 184, 255), RGB(148, 162, 255), RGB(215, 129, 250),
+                                 RGB(255, 116, 176)};
 static uint16_t dimc(uint16_t c) { return (uint16_t)((c >> 1) & 0x7BEFu); }
 static uint16_t dim2(uint16_t c) { return (uint16_t)((c >> 2) & 0x39E7u); }
 
@@ -300,15 +302,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         if (eng.ev_start) {
             eng.ev_start = 0;
-            plat_midi_rt(0xFA0Fu);
+            plat_midi_send(0xFA0Fu, TO_USB);
         }
         if (eng.ev_clk) {
             eng.ev_clk = 0;
-            plat_midi_rt(0xF80Fu);
+            plat_midi_send(0xF80Fu, TO_USB);
         }
         if (eng.ev_stop) {
             eng.ev_stop = 0;
-            plat_midi_rt(0xFC0Fu);
+            plat_midi_send(0xFC0Fu, TO_USB);
         }
     }
     for (i *= 2u; i < 2u * n; i++)
@@ -2187,6 +2189,68 @@ int app_sysex(const uint8_t *p, uint32_t n)
     (void)plat_sysex_send(a, m);
     u.redraw = 1;
     return 1;
+}
+/* the title: a rack of nineteen steps whose lit ones are the name, a wizard's hat on the O, a break under it */
+void app_splash(void)
+{
+    static const char *const T[10] = {"#..#..##...##...###",
+                                      "#.#..#..#.#..#.#...",
+                                      "##...####.#..#..##.",
+                                      "#.#..#..#.#..#....#",
+                                      "#..#.#..#..##..###.",
+                                      "#...###.###.###.###",
+                                      "#...#.#.#.#.#.#.#..",
+                                      "#...#.#.#.#.###.###",
+                                      "#...#.#.#.#.#.....#",
+                                      "###.###.###.#...###"},
+                      *const HAT[12] = {"............#.....",
+                                        "..........###.....",
+                                        ".........####.....",
+                                        "........##+##.....",
+                                        ".......######.....",
+                                        ".......#####......",
+                                        "......##+####.....",
+                                        ".....########.....",
+                                        ".....######+##....",
+                                        "....==========....",
+                                        "..##############..",
+                                        ".################."};
+    static const uint16_t FADE[10] = {RGB(255, 132, 94), RGB(250, 167, 0), RGB(214, 210, 3), RGB(95, 212, 96),
+                                      RGB(7, 199, 173), RGB(1, 191, 221), RGB(94, 176, 255), RGB(162, 157, 255),
+                                      RGB(222, 126, 244), RGB(255, 116, 176)};     /* CC's fade in ten */
+    int32_t r, i, k;
+    for (oy = 0; oy < 240; oy += STRIP) {
+        uint32_t q = 7u;
+        cv_begin(240, STRIP, K_BG);
+        for (r = 0; r < 13; r++)
+            for (i = 0; i < 19; i++) {
+                int32_t x = 6 + i * 12, y = 26 + r * 12, w = r >= 1 && r <= 5 ? r - 1 : r >= 7 && r <= 11 ? r - 2 : -1;
+                if (w >= 0 && T[w][i] == '#') {
+                    uint16_t c = FADE[w];
+                    bx(x, y, 11, 11, dimc(c));
+                    bx(x, y + 2, 11, 9, c);
+                } else {
+                    bx(x, y, 11, 11, i / 4 & 1 ? RGB(48, 40, 42) : RGB(40, 48, 56));
+                }
+            }
+        for (r = 0; r < 12; r++)
+            for (i = 0; i < 18; i++) {
+                k = HAT[r][i];
+                if (k != '.')
+                    bx(123 + i * 3, 4 + r * 3, 3, 3, k == '#' ? RGB(150, 110, 250) : k == '+' ? RGB(255, 230, 110) : K_ORANGE);
+            }
+        bx(0, 188, 240, 52, K_DARK);
+        for (i = 0; i < 114; i++) {          /* hits that die away, each from a marker */
+            int32_t at = i % 14, h;
+            q = q * 1664525u + 1013904223u;
+            h = (int32_t)(4u + (q >> 16) % 9u) * (18 - at) / 18 * ((i / 14) & 1 ? 16 : 11) / 10;
+            bx(6 + i * 2, 206 - h, 1, 2 * h + 1, i / 14 == 2 ? CC[C_BREAK] : K_MUTE);
+            if (!at)
+                bx(6 + i * 2, 190, 1, 32, K_ORANGE);
+        }
+        txc(0, 240, 228, "A LOOP STUDIO FOR THE FM-1", K_MUTE);
+        cv_blit(0, (uint32_t)oy);
+    }
 }
 static void draw(void)
 {

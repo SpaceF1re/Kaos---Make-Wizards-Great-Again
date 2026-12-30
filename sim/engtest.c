@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0
- * The engine alone: checks and WAVs. cc -O2 -Ifirmware sim/engtest.c firmware/engine.c firmware/breaks_data.c -lm */
+ * The engine alone: checks and WAVs. cc -O2 -Iapp sim/engtest.c app/engine.c app/breaks_data.c -lm */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

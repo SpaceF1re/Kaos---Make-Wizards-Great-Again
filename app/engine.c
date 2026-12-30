@@ -2142,9 +2142,9 @@ void eng_init(void)
 {
     uint32_t i;
     for (i = 0; i < sizeof eng; i++)     /* (the pool's RAM comes as it was) */
-        ((volatile uint8_t *)&eng)[i] = 0;
+        ((uint8_t *)&eng)[i] = 0;
     for (i = 0; i < sizeof usr.u; i++)
-        ((volatile uint8_t *)usr.u)[i] = 0;
+        ((uint8_t *)usr.u)[i] = 0;
     eng.bkpos = -1;
     eng.polymax = NPOLY;
     eng_reset_audio();
