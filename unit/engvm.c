@@ -5,8 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "cpu.h"
-#include "sym.h"
-#include "engine.h"                      /* (eng and usr are the virtual memory's: sym.h) */
+#include "vmeng.h"                       /* (eng and usr are the virtual memory's) */
 extern char pc_eng[], pc_usr[];
 #define NATIVE(ret, name, args) extern ret pc_##name args; extern void v_##name(void);
 NATIVE(void, eng_init, (void)) NATIVE(void, eng_demo, (void)) NATIVE(int, eng_npreset, (int)) NATIVE(const char *, eng_preset_name, (int, int))
@@ -87,4 +86,4 @@ void vm_load(const char *name)           /* the share of the FM-1's time since t
         (lo_s + .41 * (hi_s - lo_s)) / (double)blocks / t, lo_s / (double)blocks / t, hi_s / (double)blocks / t, (lo_w + .41 * (hi_w - lo_w)) / 16 / t, lo_w / 16 / t, hi_w / 16 / t);
     sum_i = lo_s = hi_s = lo16 = hi16 = lo_w = hi_w = miss_s = 0; blocks = 0;
 }
-void vm_end(void) { printf("machine code: %ld calls, %ld of sound, %s; the stack's deepest %u bytes\n", calls, same_l, off ? "DIFFERENT" : lock ? "each the same as this computer's build to the bit" : "not compared", 0x01C7A000u - sp_low); if (off) exit(1); }
+void vm_end(void) { printf("machine code: %ld calls, %ld of sound, %s; the stack's deepest %u of 7936 bytes\n", calls, same_l, off ? "DIFFERENT" : lock ? "each the same as this computer's build to the bit" : "not compared", 0x01C7A000u - sp_low); if (off || 0x01C7A000u - sp_low > 6000) exit(1);    /* (the interrupts have 7,936) */ }

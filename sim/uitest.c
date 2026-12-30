@@ -3,7 +3,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef VM                                /* in the virtual FM-1 (unit.sh) */
+#include "../unit/vmsim.c"
+#else
 #include "sim.c"
+#endif
 static int bad; static const char *dir; static double peak;
 #define CHECK(x) do { if (!(x)) { printf("FAIL %d: %s\n", __LINE__, #x); bad++; } } while (0)
 static void go(int ms)
@@ -68,6 +72,9 @@ int main(int c, char **v)
 {
     static const uint8_t W[16] = PLAT_WHITE_KEYS, B[11] = PLAT_BLACK_KEYS; int i;
     dir = c > 1 ? v[1] : 0;
+#ifdef VM
+    if (getenv("FRAMES")) { const char *q = getenv("PART"); app_init(); vm_frames(getenv("FRAMES")); vm_store_test(q ? q[0] - '0' : 0, q ? q[2] - '0' : 0); vm_end(); return nbad != 0; }
+#endif
     app_splash(); shot0("splash");
     app_init(); app_ui_init(); go(1500); shot("rack");
     CHECK(peak < 50);
@@ -109,6 +116,9 @@ int main(int c, char **v)
     /* a monkey at the panel */
     srand(3);
     for (i = 0; i < 20000; i++) { int r = rand() % 10; if (r < 3) btn_ ^= 1u << rand() % NB; else if (r < 7) { int k = rand() % NKEYS; if (keys_ >> k & 1) keys_ &= ~(1u << k); else { vel_[k] = 1 + rand() % 127; keys_ |= 1u << k; } } else enc_[rand() % NE] += rand() % 9 - 4; go(5); }
+#ifdef VM
+    btn_ = keys_ = 0; go(50); vm_end();
+#endif
     printf(bad ? "%d FAILED\n" : "panel: all checks passed\n", bad);
     return bad != 0;
 }

@@ -3,10 +3,20 @@
 A pattern groovebox for the M-VAVE FM-1, built the way the classic PC loop makers work: a channel rack of sixteen steps,
 a piano roll, a graph of every step, patterns, a playlist, a mixer and a sample editor that finds the hits and cuts them.
 
-![KAOS LOOPS: the title, the channel rack, the 303, the sample editor, the playlist, the step graph and the 303's programmer](docs/banner.png)
+![KAOS LOOPS: the title, the channel rack, the 303, the sample editor, the playlist, the mixer and the step graph](docs/banner.png)
 
-**Status: beta, not yet run on an FM-1.** It is built with the FM-1's own compiler, and tested in a simulator, in the browser and,
-for installing and leaving it, on a simulated flash chip against M-VAVE's V15 and four other firmwares.
+**Status: beta, not yet run on an FM-1.** What has been checked, and on what:
+
+| Checked | On |
+|---|---|
+| The FM-1's machine code gives the same sound, screens, lights and MIDI as this source built for a computer | a virtual FM-1 processor, `./unit.sh` |
+| A sample sent by the loader page arrives, is saved, and is there after switching off and on | the same |
+| SAVE with the power cut at each of its flash operations: every part comes back whole | the same, on a simulated flash chip |
+| SAVE while a pattern plays leaves the sound as it was | the same |
+| Installing over M-VAVE's V15 and four other firmwares, and each of them over this one | fm1-base's update loader on a simulated flash chip |
+
+The virtual processor counts instructions and cache misses; it does not know the FM-1's exact timing. By its estimate the fullest
+factory pattern takes a little over half of the processor. The USB and audio hardware and the other firmwares' own update loaders are not simulated.
 
 **Play it now:** open [docs/play/index.html](docs/play/index.html) in a browser. It is one file and runs the firmware's own code.
 The controls on one page: [docs/cheatsheet.html](docs/cheatsheet.html).
@@ -99,7 +109,8 @@ screen order, CC 7 volume, 10 pan, 91 room, 93 delay. It sends clock, and follow
 
 ## Build and release
 
-`./test.sh` runs the tests, `./web.sh` builds the browser version, `./build.sh` the FM-1 package, `./unit.sh` the tests on the package itself.
+`./test.sh` runs the tests, `./web.sh` builds the browser version, `./build.sh` the FM-1 package,
+`./unit.sh` the tests again on that package's machine code, `tools/pictures.py` the pictures in `docs/`.
 
 A tag makes a release: `git tag v0.1 && git push origin v0.1`. GitHub builds, signs and publishes it, and The Firmware Hub picks it up.
 **Actions > release > Run workflow** makes the same package without a release.

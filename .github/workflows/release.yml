@@ -15,6 +15,6 @@ jobs:
       id-token: write
       attestations: write
     with:
-      build: if [ "$GITHUB_REF_TYPE" = tag ]; then ./build.sh --release "${GITHUB_REF_NAME#v}"; else ./build.sh; fi
+      build: if [ "$GITHUB_REF_TYPE" = tag ]; then ./build.sh --release "${GITHUB_REF_NAME#v}"; else ./build.sh; fi && ./unit.sh
       packages: app/build/*.fwsc
       test: ./test.sh

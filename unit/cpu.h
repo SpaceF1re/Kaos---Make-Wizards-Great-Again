@@ -5,13 +5,14 @@
 #include <string.h>
 #include <math.h>
 #pragma GCC diagnostic ignored "-Wunused-label"
-extern uint32_t r[16], SP, RETS, sp_low;
+extern uint32_t r[16], SP, RETS, ICFG, sp_low;    /* ICFG 0x300: the interrupts on */
 void hook(const char *name);              /* a call the harness answers: arguments in r0..r3 and on the stack */
 void cpu_call(uint32_t addr);             /* a call through a pointer */
 typedef struct { uint32_t at; void (*f)(void); } cpu_fn;
 extern const cpu_fn CPU_FN[];             /* every function translated, by its address */
 void cpu_irq(int on);
 void cpu_bad(const char *what, uint32_t addr);
+const uint8_t *cpu_dev(uint32_t a);       /* a read of anything else: the harness's, if it has one */
 /* memory: the flash as the CPU maps it, and the RAM; anything else stops the run */
 #define XIP0 0x02000000u
 #define XIPN 0x000A0000u
@@ -31,8 +32,7 @@ static inline const uint8_t *rd(uint32_t a, uint32_t n)
     if (a & (n - 1)) cpu_bad("a read that is not aligned", a);
     if (a - RAM0 < RAMN) return ram + (a - RAM0);
     if (a - XIP0 < XIPN) { cache_d(a); return xip + (a - XIP0); }
-    cpu_bad("a read outside the memory", a);
-    return xip;
+    return cpu_dev(a);
 }
 static inline uint8_t *wr(uint32_t a, uint32_t n)
 {

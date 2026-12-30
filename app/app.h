@@ -11,6 +11,7 @@
 #define APP_TOUCH                        /* velocity from the keys */
 #define APP_OVERLOAD                     /* the render took too long: fewer voices */
 
+#define FM1B_ERASE_SLICED 1              /* SAVE while it plays: the flash erased 1 ms at a time, the sound on between */
 #define APP_SPLASH                       /* the title at the start: app_splash */
 #define APP_SYSEX                        /* samples from a computer: app_sysex */
 

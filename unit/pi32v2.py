@@ -18,6 +18,7 @@ for l in sys.stdin:
         continue
     m = re.match(r"^([A-Za-z_.$][\w.$]*):\s*$", l)
     if m:
+        if m[1].startswith(".GJT"): continue    # a switch's table, inside its function
         fn = m[1]; F[fn] = []; order.append(fn); continue
     if fn is None or not l.strip() or l.startswith("Disassembly of section"): continue
     m = re.match(r"^ *([0-9a-f]{1,8}):\s+((?:[0-9a-f]{2} )+)\s*(.*)$", l)
@@ -27,6 +28,21 @@ for l in sys.stdin:
         F[fn].append((here, len(m[2].split()), m[3].strip()))
     elif re.match(r"^\s*\}( else \{)?\s*(<.*>)?\s*$", l): F[fn].append((None, 0, l.split("<")[0].strip()))
     else: sys.exit("a line this cannot read: " + repr(l))
+# tbb / tbh [r]: a jump by a table of bytes / halfwords after it, r the offset in it, each entry the halfwords from its start
+for f in order:
+    o, i, new = F[f], 0, []
+    while i < len(o):
+        a, n, t = o[i]; i += 1
+        m = re.fullmatch(r"(tbb|tbh) \[(r\d+)\]", t)
+        if not m: new.append((a, n, t)); continue
+        w, base, e = 1 if m[1] == "tbb" else 2, a + n, []
+        while i < len(o) and o[i][2].startswith("<"):
+            assert o[i][1] == w and o[i][0] == base + w * len(e), (f, hex(a))
+            e.append(int(re.match(r"< (\d+)", o[i][2])[1])); i += 1
+        while e and not e[-1]: e.pop()             # (what fills the last halfword)
+        assert e and 2 * min(e) >= w * len(e), (f, hex(a), e)
+        new.append((a, n, "table %s %d %s" % (m[2], w, " ".join(str(base + 2 * x) for x in e))))
+    F[f] = new
 where = {a: f for f in order for a, n, t in F[f] if a is not None}
 starts = {F[f][0][0]: f for f in order if F[f] and F[f][0][0] is not None}
 TGT = re.compile(r"<[^<>]*? : ([0-9a-f]+) >")
@@ -78,6 +94,13 @@ def one(t, a, n, f):
     m = re.fullmatch(r"(ssync|csync|wfe|btbclr|nop|sti|cli)", t)
     if m: return ("cpu_irq(%d);" % (t == "sti") if t in ("sti", "cli") else ";"), []
     if t == "rts": return "return;", []
+    if t.startswith("table "):
+        q = t.split(); to = [int(x) for x in q[3:]]
+        return "n_jump++; switch (%s) { %s default: cpu_bad(\"a switch past its table\", 0x%xu); }" % (v(q[1]), " ".join("case %d: goto L%x;" % (i * int(q[2]), x) for i, x in enumerate(to)), a), to
+    m = re.fullmatch(R + " = icfg", t)
+    if m: return "%s = ICFG;" % v(m[1]), []
+    m = re.fullmatch("icfg = " + R, t)
+    if m: return "ICFG = %s; cpu_irq((ICFG & 0x300) != 0);" % v(m[1]), []
     m = re.fullmatch(r"(if|ifs|iff) \((.*)\) \{", t)
     if m: return "if (%s) {" % cond(m[1], m[2]), []
     m = re.fullmatch(r"(?:(if|ifs|iff) \((.*)\) )?goto " + N, t)
@@ -142,7 +165,15 @@ def one(t, a, n, f):
     m = re.fullmatch(R + " = " + RN + r" (/|%) " + RN + r" \((u|s)\)", t)
     if m: return "%s = DIV%s%s(%s, %s);" % (v(m[1]), "" if m[3] == "/" else "R", m[5], v(m[2]), v(m[4])), []
     m = re.fullmatch(R + " = " + RN + r" (\+|-|\*|\||&|\^) " + RN, t)
-    if m: return "%s = %s %s %s;" % (v(m[1]), v(m[2]), m[3], v(m[4])), []
+    if m: return "%s = %s %s %s;%s" % (v(m[1]), v(m[2]), m[3], v(m[4]), " STK;" if m[1] == "sp" else ""), []
+    m = re.fullmatch(R + " = " + R + r" & \(1 << " + R + r"\)", t)
+    if m: return "%s = %s & SHL(1u, %s);" % (v(m[1]), v(m[2]), v(m[3])), []
+    m = re.fullmatch(R + " = " + R + r" \| \(1 << " + R + r"\)", t)
+    if m: return "%s = %s | SHL(1u, %s);" % (v(m[1]), v(m[2]), v(m[3])), []
+    m = re.fullmatch(R + " = " + R + r" & ~" + R, t)
+    if m: return "%s = %s & ~%s;" % (v(m[1]), v(m[2]), v(m[3])), []
+    m = re.fullmatch(r"([bh]?)" + A + r" &= ~" + RN, t)
+    if m: return "{ uint32_t q_ = %s; %s(q_, %s & ~%s); }" % (addr(m[2]), ST[m[1]], LD[m[1], "u" if m[1] else ""] % "q_", v(m[3])), []
     m = re.fullmatch(R + " = " + R + r" (<<|>>|>>>) " + RN, t)
     if m: return "%s = %s(%s, %s);" % (v(m[1]), {"<<": "SHL", ">>": "SHR", ">>>": "SAR"}[m[3]], v(m[2]), v(m[4])), []
     m = re.fullmatch(R + r" = " + R + r"\.(b0|l|h) \((u|s)\)", t)
@@ -207,6 +238,7 @@ if bad:
 if hazards:
     for h in hazards[:20]: print("together with one it needs: %s %x %s" % h, file=sys.stderr)
     sys.exit("%d pairs need care" % len(hazards))
+hooks |= {f for f in order if stops.fullmatch(f) and F[f] and F[f][0][0] is not None and f in size}     # (they may be called through a pointer)
 print('#include "cpu.h"')
 for f in sorted(done): print("void v_%s(void);" % re.sub(r"\W", "_", f))
 for h in sorted(hooks): print("static void h_%s(void) { hook(\"%s\"); }" % (re.sub(r"\W", "_", h), h))
@@ -217,5 +249,8 @@ for f in sorted(done):
         if a is None: print("    " + c); continue
         print("%s    %s(0x%x); %s" % ("L%x:\n" % a if a in targets else "", "T2" if par else "T", a, c)); par = p
     print("    CPU_END(\"%s\");\n}" % f)
-print("const cpu_fn CPU_FN[] = {%s, {0, 0}};" % ", ".join("{0x%xu, v_%s}" % (F[f][0][0], re.sub(r"\W", "_", f)) for f in sorted(done)))
+print("const cpu_fn CPU_FN[] = {")
+for k, q in (("v_", done), ("h_", hooks)):
+    for f in sorted(q): print("    {0x%xu, %s%s}," % (F[f][0][0], k, re.sub(r"\W", "_", f)))
+print("    {0, 0}};")
 print("%d functions, %d instructions, %d calls out" % (len(done), count, len(hooks)), file=sys.stderr)

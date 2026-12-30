@@ -111,7 +111,7 @@ static struct { uint32_t magic; set_t s; } rec_;
 void app_say(const char *a, const char *b)
 {
     char t[64];
-    uint32_t i;
+    uint32_t i, on = 1;
     t[0] = 0;
     cat(t, a ? a : "");
     if (b && *b) {
@@ -119,8 +119,10 @@ void app_say(const char *a, const char *b)
         cat(t, b);
     }
     t[27] = 0;
-    for (i = 0; i < 28u; i++)
-        u.msg[i] = t[i];
+    for (i = 0; i < 28u; i++) {
+        on = on && t[i];
+        u.msg[i] = on ? t[i] : 0;
+    }
     u.msg_t = plat_ms() + 1200u;
     u.redraw = 1;
 }

@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "cpu.h"
-uint32_t r[16], SP, RETS, sp_low;
+uint32_t r[16], SP, RETS, ICFG = 0x300, sp_low;
 uint8_t xip[XIPN + 8], ram[RAMN + 8];
 uint64_t n_ins, n_pair, n_div, n_load, n_store, n_imiss, n_dmiss, n_jump, n_fpu;
 uint32_t i_line;
@@ -31,6 +31,7 @@ void cpu_bad(const char *what, uint32_t addr)
     for (i = 0; i < 16; i++) printf("r%d %08x%s", i, r[i], i % 8 == 7 ? "\n" : "  ");
     printf("sp %08x rets %08x\n", SP, RETS); fflush(stdout); abort();
 }
+__attribute__((weak)) const uint8_t *cpu_dev(uint32_t a) { cpu_bad("a read outside the memory", a); return xip; }
 void cpu_call(uint32_t a)
 {
     const cpu_fn *f;
@@ -51,5 +52,5 @@ void cpu_start(const char *dir)          /* as the start code leaves it: the RAM
     load(dir, "text.bin", xip + 0x120, XIPN - 0x120);
     load(dir, "ramtext.bin", ram, 0x8000);
     load(dir, "data.bin", ram + 0x8000, 0x18000);
-    SP = sp_low = 0x01C7A000u;
+    SP = 0x01C7A000u; if (!sp_low) sp_low = SP;
 }
