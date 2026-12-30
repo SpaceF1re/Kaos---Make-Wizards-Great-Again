@@ -1,0 +1,20 @@
+# The FM-1 package, built and signed by the Firmware Hub's shared workflow.
+#   A tag v*:            builds, tests and publishes the release the Hub picks up.
+#   Run by hand (Actions): the same build with no release; the package is the run's "packages" artifact, to try on an FM-1.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  build:
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      build: if [ "$GITHUB_REF_TYPE" = tag ]; then ./build.sh --release "${GITHUB_REF_NAME#v}"; else ./build.sh; fi
+      packages: firmware/build/*.fwsc
+      test: ./test.sh

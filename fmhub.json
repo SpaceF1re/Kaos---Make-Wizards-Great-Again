@@ -1,0 +1,10 @@
+{
+  "what": "A pattern groovebox like the classic PC loop makers: channel rack, piano roll, playlist and mixer. Drum machines, six synthesised breakbeats in 16 slices, a modded 303 with all 21 controls on one screen, a 202, an Alpha Juno style poly and an OB-X style poly.",
+  "displayname": "KAOS LOOPS",
+  "author": "SpaceF1re",
+  "kinds": ["groove"],
+  "devices": ["m-vave-fm-1"],
+  "image": "docs/card.png",
+  "color": "#FF8C14",
+  "sounds": "own: every break is synthesised by the code in this repository, no recordings are used"
+}

@@ -1,0 +1,4 @@
+build/
+firmware/build/
+firmware/breaks_data.c
+fm1-base/

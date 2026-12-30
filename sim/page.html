@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KAOS LOOPS in the browser</title>
+<meta name="claude:search" content="A playable pattern groovebox in the browser: channel rack step sequencer, piano roll, playlist and mixer with drum machines, sliced breakbeats, a 303 acid bass, a 202, a Juno style poly and an OB-X style poly. A dark hardware synth panel with a pixel screen, knobs and keys. Similar to FL Studio or Fruity Loops, for the M-VAVE FM-1 synth.">
+<style>
+:root{color-scheme:dark;--case:#2b3036;--ink:#e6eaec;--dim:#9aa6ae;--or:#ff8c14}
+*{box-sizing:border-box}body{margin:0;background:#14171a;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:20px 16px 40px}h1{font-size:22px;margin:0 0 4px;letter-spacing:.04em}p{margin:0 0 14px;color:var(--dim);max-width:68ch}
+#dev{background:var(--case);border:1px solid #434a52;border-radius:14px;padding:16px;user-select:none;-webkit-user-select:none}
+#top{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:18px}
+canvas{width:100%;aspect-ratio:1;image-rendering:pixelated;background:#000;border-radius:6px;display:block}
+#kn{display:grid;grid-template-columns:repeat(4,1fr);gap:10px 6px}.k{text-align:center;font-size:11px;color:var(--dim);touch-action:none;cursor:ns-resize}
+.k i{display:block;width:52px;height:52px;margin:0 auto 4px;border-radius:50%;background:#15181b;border:3px solid #505962;position:relative}
+.k i:after{content:"";position:absolute;left:21px;top:3px;width:4px;height:15px;background:var(--or);border-radius:2px}
+.k:focus-visible i,button:focus-visible{outline:2px solid var(--or);outline-offset:2px}
+#bt{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:16px}
+button{font:600 11px system-ui,sans-serif;color:var(--ink);background:#3b434b;border:1px solid #566069;border-radius:6px;padding:9px 0;cursor:pointer;touch-action:none}
+button.on{background:var(--or);color:#17191c;border-color:var(--or)}button.held{box-shadow:inset 0 0 0 2px #fff}
+#keys{position:relative;height:128px;margin-top:16px;touch-action:none}
+.w,.b{position:absolute;border-radius:0 0 5px 5px;border:1px solid #1a1d20;cursor:pointer}.w{top:0;height:100%;background:#dfe3e5}.b{top:0;height:58%;background:#23272b;z-index:1}
+.w.on{background:#ffb45e}.b.on{background:var(--or)}.w.held,.b.held{filter:brightness(.75)}
+#go{font-size:15px;padding:12px 22px;background:var(--or);color:#17191c;border:0;margin:0 0 14px}
+#vol{width:100%;accent-color:var(--or)}label{font-size:12px;color:var(--dim)}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:18px}td{padding:6px 10px 6px 0;border-top:1px solid #30363c;vertical-align:top}td:first-child{white-space:nowrap;font-weight:600}
+@media(max-width:640px){#top{grid-template-columns:1fr}#keys{height:104px}.k i{width:46px;height:46px}.k i:after{left:18px}}
+</style></head><body><main>
+<h1>KAOS LOOPS</h1>
+<p>The FM-1 firmware's own code, compiled for the browser. Press Start, then PLAY. Drag a knob up or down, or use the wheel. Click LFO or SEL with Shift to keep it held.</p>
+<button id="go">Start the sound</button>
+<div id="dev"><div id="top"><canvas id="c" width="240" height="240" aria-label="The FM-1's screen"></canvas>
+<div><div id="kn"></div><div style="margin-top:14px"><label for="vol">MASTER</label><input id="vol" type="range" min="0" max="4096" value="2900"></div></div></div>
+<div id="bt"></div><div id="keys"></div></div>
+<table><tbody>
+<tr><td>SEQ</td><td>Channel rack. White keys set the sixteen steps, black keys choose the channel. HOME makes the keys play notes.</td></tr>
+<tr><td>EDIT</td><td>Piano roll. The knobs move, pitch, chord, stretch, accent, slide and repeat the step.</td></tr>
+<tr><td>ENV</td><td>The sound's controls. On the 303 all 21 are on one screen: seven knobs at once, LFO held for the second row, SEL held for the third. MIDI CC 20 to 40 move all 21 together.</td></tr>
+<tr><td>GLO, FX, ARP</td><td>Mixer, effects, playlist. Hold a white key on the FX page for repeats, half speed, reverse and gates. ARP again switches between pattern and song.</td></tr>
+<tr><td>SEL + white key</td><td>Fill, shift, random, clear, copy, paste, clone, length, transpose.</td></tr>
+<tr><td>Computer keys</td><td>Space plays. Z to M and Q to I are the white keys, 1 to 7 the pages, arrows the first two knobs.</td></tr>
+</tbody></table></main>
+<script>
+const B64="@@WASM@@";
+(async()=>{
+const raw=Uint8Array.from(atob(B64),c=>c.charCodeAt(0)),{instance}=await WebAssembly.instantiate(raw,{}),x=instance.exports,mem=()=>x.memory.buffer,$=i=>document.getElementById(i);
+const KEY="kaosloops1";
+try{const s=JSON.parse(localStorage.getItem(KEY)||"null");if(s)s.forEach((b,i)=>{if(b){const u=Uint8Array.from(atob(b),c=>c.charCodeAt(0));new Uint8Array(mem(),x.store(i),u.length).set(u);x.stsize(i,u.length)}})}catch(e){}
+x.init();
+const BN=["FX","SEL","ENV","LFO","EDIT","GLO","HOME","SAVE","ARP","SEQ","PLAY","REC","OCT-","OCT+"],EN=["SELECT","ALGORITHM","PRESET","KNOB 1","KNOB 2","KNOB 3","KNOB 4"];
+const save=()=>setTimeout(()=>{try{const a=[];for(let i=0;i<x.nobj();i++){const n=x.stsize(i,-1);a.push(n?btoa(String.fromCharCode(...new Uint8Array(mem(),x.store(i),n))):0)}localStorage.setItem(KEY,JSON.stringify(a))}catch(e){}},200);
+let ctx;const start=()=>{if(ctx){ctx.resume();return}
+ ctx=new(window.AudioContext||window.webkitAudioContext)({sampleRate:44100});const n=ctx.createScriptProcessor(1024,0,2);
+ n.onaudioprocess=e=>{const l=e.outputBuffer.getChannelData(0),r=e.outputBuffer.getChannelData(1),v=+$("vol").value,g=v*v>>12;
+  for(let o=0;o<1024;o+=256){const f=new Float32Array(mem(),x.audio(g),512);for(let i=0;i<256;i++){l[o+i]=f[2*i];r[o+i]=f[2*i+1]}}};
+ n.connect(ctx.destination);window._n=n;ctx.resume();$("go").textContent="Sound is on"};
+$("go").onclick=start;
+const bt=BN.map((n,i)=>{const b=document.createElement("button");b.textContent=n;b.dataset.i=i;let latch=0;
+ const set=o=>{x.btn(i,o);b.classList.toggle("held",!!o);if(o&&i==7)save()};
+ b.onpointerdown=e=>{start();b.setPointerCapture(e.pointerId);if(e.shiftKey&&(i==1||i==3)){latch=!latch;set(latch);return}latch=0;set(1)};
+ b.onpointerup=b.onpointercancel=()=>{if(!latch)setTimeout(()=>set(0),30)};
+ b.onkeydown=e=>{if(e.key=="Enter"){start();set(1);setTimeout(()=>set(0),40)}};$("bt").append(b);return b});
+EN.forEach((n,i)=>{const k=document.createElement("div"),d=document.createElement("i");k.className="k";k.tabIndex=0;k.setAttribute("role","slider");k.setAttribute("aria-label",n);k.append(d,n);let a=0,y=null,acc=0;
+ const t=v=>{if(!v)return;x.enc(i,v);a+=v*15;d.style.transform=`rotate(${a}deg)`};
+ k.onpointerdown=e=>{y=e.clientY;k.setPointerCapture(e.pointerId)};k.onpointermove=e=>{if(y===null)return;acc+=(y-e.clientY)/5;y=e.clientY;const v=Math.trunc(acc);acc-=v;t(v)};
+ k.onpointerup=k.onpointercancel=()=>{y=null};k.addEventListener("wheel",e=>{e.preventDefault();t(e.deltaY<0?1:-1)},{passive:false});
+ k.onkeydown=e=>{const v={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[e.key];if(v){e.preventDefault();e.stopPropagation();t(v)}};$("kn").append(k)});
+const W=[0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26],AT=[0,1,2,4,5,7,8,9,11,12,14],B=[1,3,5,8,10,13,15,17,20,22,25],ks=[];
+const mk=(k,c,l,w)=>{const e=document.createElement("div");e.className=c;e.style.left=l+"%";e.style.width=w+"%";
+ e.onpointerdown=v=>{start();e.setPointerCapture(v.pointerId);const r=e.getBoundingClientRect();x.key(k,Math.round(50+70*Math.min(1,(v.clientY-r.top)/r.height)));e.classList.add("held")};
+ e.onpointerup=e.onpointercancel=()=>{setTimeout(()=>x.key(k,0),30);e.classList.remove("held")};$("keys").append(e);ks[k]=e};
+W.forEach((k,i)=>mk(k,"w",i*6.25,6.15));B.forEach((k,i)=>mk(k,"b",AT[i]*6.25+4.3,3.9));
+const KM="zxcvbnm,qwertyui",PG=[9,4,2,5,0,8,6];
+addEventListener("keydown",e=>{if(e.repeat||e.metaKey||e.ctrlKey||e.target.id=="vol")return;const k=e.key.toLowerCase(),i=KM.indexOf(k);
+ if(k==" "){e.preventDefault();start();x.btn(10,1)}else if(i>=0&&k.length==1){start();x.key(W[i],100)}else if(k>="1"&&k<="7"){x.btn(PG[k-1],1)}
+ else if(k=="arrowleft"||k=="arrowright")x.enc(0,k=="arrowright"?1:-1);else if(k=="arrowup"||k=="arrowdown"){e.preventDefault();x.enc(1,k=="arrowup"?1:-1)}});
+addEventListener("keyup",e=>{const k=e.key.toLowerCase(),i=KM.indexOf(k);if(k==" ")x.btn(10,0);else if(i>=0&&k.length==1)x.key(W[i],0);else if(k>="1"&&k<="7")x.btn(PG[k-1],0)});
+if(navigator.requestMIDIAccess)navigator.requestMIDIAccess().then(m=>{const h=()=>m.inputs.forEach(p=>p.onmidimessage=e=>{const d=e.data;if(d[0]!=0xF0)x.midi(((d[0]>>4)|(d[0]<<8)|((d[1]||0)<<16)|((d[2]||0)<<24))>>>0)});h();m.onstatechange=h}).catch(()=>{});
+const g=$("c").getContext("2d");
+(function f(t){const p=x.frame(Math.round(t||0)>>>0);g.putImageData(new ImageData(new Uint8ClampedArray(mem().slice(p,p+230400)),240,240),0,0);
+ const lb=x.ledb(),lk=x.ledk();bt.forEach((b,i)=>b.classList.toggle("on",!!(lb>>>i&1)));ks.forEach((k,i)=>k.classList.toggle("on",!!(lk>>>i&1)));requestAnimationFrame(f)})();
+window._x=x;
+})();
+</script></body></html>
