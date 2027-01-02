@@ -1,0 +1,10 @@
+{
+  "what": "A loop studio in the manner of the PC classics: channel rack, piano roll, step graph, four-track playlist, mixer. Sliced breaks with loop points and automatic slicing, your own samples over USB, drums, a modded 303 with its own programmer, a 202, Juno and OB-X style polys.",
+  "displayname": "KAOS LOOPS",
+  "author": "SpaceF1re",
+  "kinds": ["groove"],
+  "devices": ["m-vave-fm-1"],
+  "image": "docs/card.png",
+  "color": "#FF8C14",
+  "sounds": "licensed: eight break loops from records, not cleared, rights with their owners: Amen Brother (The Winstons), Funky Drummer (James Brown), Think (Lyn Collins), Apache (Incredible Bongo Band), Impeach the President (Honey Drippers), Hot Pants, Synthetic Substitution (Melvin Bliss), Hihache"
+}

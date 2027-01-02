@@ -1,0 +1,17 @@
+# KAOS LOOPS: fm1-base's build settings (its tools/build.py)
+name = "KAOSLOOPS"
+title = "KAOS LOOPS"
+id_prefix = "FM-1_5508"
+usb_manufacturer = "Kaos"
+usb_product = "KAOS LOOPS"
+o2 = ["engine.c", "breaks_data.c"]
+words = "words.tsv"
+tagline = "a channel rack, a playlist and a rack of old machines"
+install = "https://github.com/SpaceF1re/Kaos---Make-Wizards-Great-Again#install"
+repo = "https://github.com/SpaceF1re/Kaos---Make-Wizards-Great-Again"
+licence = "MPL-2.0"
+author = "SpaceF1re"
+description = "A pattern groovebox in the manner of the classic PC loop makers: a channel rack of sixteen steps, a piano roll, a step graph, a four-track playlist and a mixer. Eight breakbeats loaded and sliced, a sample editor with loop points and automatic slicing, your own samples over USB, drum machines, a modded 303 with its own programmer, a 202, an Alpha Juno style poly and an OB-X style poly."
+tags = ["groovebox", "sequencer", "drum-machine", "sampler", "synth"]
+credits = "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita (Hügelton Instruments)."
+screenshot = "docs/card.png"
